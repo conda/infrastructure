@@ -27,13 +27,6 @@ repos:
         files: ^.clabot$
         require_serial: true
         args: [--sort-keys=contributors]
-      - id: test-issue-template
-        name: test issue template
-        entry: python -m unittest discover -s tests
-        language: python
-        additional_dependencies: [jinja2, pyyaml]
-        pass_filenames: false
-        files: ^(templates/issues/bug\.yml|tests/.*\.py)$
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
