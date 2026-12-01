@@ -28,7 +28,7 @@ repos:
         require_serial: true
         args: [--sort-keys=contributors]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.5
+    rev: v0.17.6
     hooks:
       # lint & attempt to correct failures (e.g. pyupgrade)
       - id: ruff-check
@@ -89,7 +89,7 @@ repos:
             \.github/template-files/templates/dependabot_extras.yml
           )
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.39.0
+    rev: 0.40.0
     hooks:
       # verify github syntaxes
       - id: check-github-workflows
@@ -103,7 +103,7 @@ repos:
         args: [--write-changes]
         additional_dependencies: [tomli]
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.32.0
+    rev: v1.33.1
     hooks:
       - id: zizmor
         args: [--persona=auditor, --fix=safe]
