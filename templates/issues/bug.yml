@@ -34,10 +34,8 @@ body:
     validations:
       required: true
 [% set details %][% include 'issue_template_details.yml' ignore missing %][% endset -%]
-[# Older updaters may render this before picking up the new action version. -#]
-[% set details = (details | dedent if 'dedent' is filter else details).lstrip('\n') -%]
-[# A comment at column zero can prevent dedent from removing the list's indentation. -#]
-[[ details | indent(2, first=true) if details.startswith('-') or '\n-' in details else details ]]
+[% set details = details.lstrip('\n') -%]
+[[ details | dedent | indent(2, first=true) if details else '' ]]
   - type: textarea
     id: context
     attributes:
