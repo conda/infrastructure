@@ -7,7 +7,7 @@ import pytest
 import yaml
 from jinja2 import DictLoader, Environment
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "templates/issues/bug.yml"
+TEMPLATE = Path(__file__).parent.parent / "templates/issues/bug.yml"
 DETAILS = """\
 - type: textarea
   id: details
