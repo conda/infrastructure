@@ -33,14 +33,11 @@ body:
       description: What should have happened instead? Please provide as many details as possible. The more information provided, the more likely we are able to replicate your problem and offer a solution.
     validations:
       required: true
-[# Preserve indented fragments while accepting standalone YAML. -#]
 [% set details %][% include 'issue_template_details.yml' ignore missing %][% endset -%]
-[% set details = details.lstrip('\n') -%]
-[% set indentation = namespace(width=2) -%]
-[% for line in details.splitlines() if line.strip() and not line.lstrip().startswith('#') -%]
-[% if loop.first and line.startswith('  ') %][% set indentation.width = 0 %][% endif -%]
-[% endfor -%]
-[[ details | indent(indentation.width, first=true) if details else '' ]]
+[# Older updaters may render this before picking up the new action version. -#]
+[% set details = (details | dedent if 'dedent' is filter else details).lstrip('\n') -%]
+[# A comment at column zero can prevent dedent from removing the list's indentation. -#]
+[[ details | indent(2, first=true) if details.startswith('-') or '\n-' in details else details ]]
   - type: textarea
     id: context
     attributes:

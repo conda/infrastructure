@@ -1,7 +1,7 @@
 """Test rendering the shared GitHub bug report form."""
 
 from pathlib import Path
-from textwrap import indent
+from textwrap import dedent, indent
 from unittest import TestCase
 
 import yaml
@@ -32,7 +32,7 @@ EXPECTED_DETAILS = {
 class TestBugReportTemplate(TestCase):
     """Check that optional issue fields stay inside the form body."""
 
-    def render(self, details):
+    def render(self, details, *, dedent_filter=True):
         """Render the shared template using the template-files action delimiters."""
         stubs = {} if details is None else {"issue_template_details.yml": details}
         environment = Environment(
@@ -45,6 +45,8 @@ class TestBugReportTemplate(TestCase):
             comment_end_string="#]",
             keep_trailing_newline=True,
         )
+        if dedent_filter:
+            environment.filters["dedent"] = dedent
         template = environment.from_string(TEMPLATE.read_text(encoding="utf-8"))
         return yaml.safe_load(
             template.render(
@@ -54,7 +56,7 @@ class TestBugReportTemplate(TestCase):
         )
 
     def test_details_indentation(self):
-        """Render the same form regardless of the fragment's starting indentation."""
+        """Render both fragment styles with and without the dedent filter."""
         indented = indent(DETAILS, "  ")
         expected = self.render(indented)
         self.assertEqual(expected["body"][-2], EXPECTED_DETAILS)
@@ -62,19 +64,31 @@ class TestBugReportTemplate(TestCase):
             [field["id"] for field in expected["body"][-3:]],
             ["what", "details", "context"],
         )
-        for fragment in (
-            DETAILS,
-            "\n# Optional details\n" + DETAILS,
-            "\n# Optional details\n" + indented,
-        ):
-            with self.subTest(fragment=fragment):
-                self.assertEqual(self.render(fragment), expected)
+        for dedent_filter in (False, True):
+            for fragment in (
+                DETAILS,
+                indented,
+                "\n# Optional details\n" + DETAILS,
+                "\n# Optional details\n" + indented,
+                DETAILS + "# End of details\n",
+                indented + "# End of details\n",
+            ):
+                with self.subTest(dedent_filter=dedent_filter, fragment=fragment):
+                    self.assertEqual(
+                        self.render(fragment, dedent_filter=dedent_filter), expected
+                    )
+
+    def test_dedent_normalizes_additional_indentation(self):
+        """Use the action's dedent filter to normalize a deeper fragment."""
+        self.assertEqual(self.render(indent(DETAILS, "    ")), self.render(DETAILS))
 
     def test_missing_or_empty_details(self):
         """Keep the surrounding form fields when the fragment contributes none."""
-        for fragment in (None, ""):
-            with self.subTest(fragment=fragment):
-                form = self.render(fragment)
-                self.assertEqual(
-                    [field["id"] for field in form["body"][-2:]], ["what", "context"]
-                )
+        for dedent_filter in (False, True):
+            for fragment in (None, "", "\n", "# Optional details\n"):
+                with self.subTest(dedent_filter=dedent_filter, fragment=fragment):
+                    form = self.render(fragment, dedent_filter=dedent_filter)
+                    self.assertEqual(
+                        [field["id"] for field in form["body"][-2:]],
+                        ["what", "context"],
+                    )
