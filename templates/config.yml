@@ -34,6 +34,9 @@ conda/infrastructure:
   # To pass recipe arguments to conda-build, add:
   #   with:
   #     conda_build_arguments: --override-channels -c conda-forge
+  # To build packages before testing them, add (single-output recipes without downstream tests only):
+  #   with:
+  #     test_after_build: true
   # For repos whose test workflow is not named "Tests", add:
   #   with:
   #     tests_workflow: Test
