@@ -34,12 +34,6 @@ updates:
     directory: /docs/
     schedule:
       interval: monthly
-    [%- if docs == "pip" %]
-    allow:
-      # Allow only production updates for Sphinx
-      - dependency-name: sphinx
-        dependency-type: production
-    [%- endif %]
     groups:
       docs:
         patterns:
