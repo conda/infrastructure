@@ -31,7 +31,7 @@ updates:
   [%- endif %]
   [%- if docs | default(false) %]
   - package-ecosystem: [[ 'pip' if docs is true else docs ]]
-    directory: /docs/
+    directory: [[ docs_directory | default('/docs/') ]]
     schedule:
       interval: monthly
     groups:

@@ -122,6 +122,9 @@ conda/infrastructure:
   #     github_actions: <true|false>
   #     pre_commit: <true|false>
   #     docs: <conda|pip|false>
+  # For repos whose docs dependencies are not in /docs/, add:
+  #   with:
+  #     docs_directory: /
 
   # [optional] rever release files
   # Select one of the following:
