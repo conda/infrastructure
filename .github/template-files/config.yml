@@ -15,6 +15,12 @@ conda/infrastructure:
   - .github/workflows/stale.yml
   - .github/workflows/lock.yml
 
+  # [optional] prek lint check & autofix
+  - src: templates/workflows/prek-check.yml
+    dst: .github/workflows/prek-check.yml
+  - src: templates/workflows/prek-autofix.yml
+    dst: .github/workflows/prek-autofix.yml
+
   # [optional] general processes for the conda org
   - src: templates/HOW_WE_USE_GITHUB.md
     dst: HOW_WE_USE_GITHUB.md
