@@ -121,6 +121,14 @@ conda/infrastructure:
   #     github_actions: <true|false>
   #     pre_commit: <true|false>
   #     docs: <conda|pip|false>
+  # github_actions and docs can also be mappings. A non-empty mapping enables
+  # that entry; use false to disable it:
+  #   with:
+  #     github_actions:
+  #       directories: [/.github/workflows, /.github/actions/setup-env]
+  #     docs:
+  #       package-ecosystem: <conda|pip>
+  #       directories: [/docs/]
 
   # [optional] rever release files
   # Select one of the following:
