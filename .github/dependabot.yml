@@ -15,6 +15,16 @@ updates:
       exclude:
         - conda/actions
         - conda/actions/*
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      pre-commit:
+        patterns:
+          - '*'
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /templates/workflows
     schedule:
