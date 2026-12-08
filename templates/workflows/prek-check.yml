@@ -59,7 +59,9 @@ jobs:
           conda-remove-defaults: true
 
       - name: Run prek
+        id: prek
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        continue-on-error: true
         env:
           PREK_CONDA_INSTALLER: conda
         # latest-known resolves from the pinned action's bundled checksums, so
@@ -70,16 +72,40 @@ jobs:
       # Hand the fixes to prek-autofix.yml as a patch. Staging is local to the
       # ephemeral runner; nothing is committed or pushed here.
       - name: Capture fixes
-        if: failure()
+        if: steps.prek.outcome == 'failure'
         run: |
           git add --all
           git diff --binary --cached --no-color > "${RUNNER_TEMP}/prek.patch"
 
       - name: Upload fixes
-        if: failure()
+        if: steps.prek.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: prek-fixes
           path: ${{ runner.temp }}/prek.patch
           if-no-files-found: ignore
           retention-days: 1
+
+      # Fail the job in a step of its own so the failed check opens on this
+      # message instead of prek's output. Annotations belong to the check run,
+      # so the job stays read-only.
+      - name: Report prek failure
+        if: steps.prek.outcome == 'failure'
+        env:
+          AUTOFIX: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'prek::autofix') }}
+        run: |
+          if test "${GITHUB_EVENT_NAME}" != "pull_request"; then
+            level=error title="Prek failed"
+            message="Run \`prek run --all-files\` locally and push the fixes."
+          elif test "${AUTOFIX}" = "true"; then
+            level=notice title="Prek autofix queued"
+            message="The \`prek::autofix\` label is set; the bot will push the fixes."
+          elif test -s "$RUNNER_TEMP/prek.patch"; then
+            level=warning title="Prek fixes available"
+            message="Add the \`prek::autofix\` label to this pull request to have the bot push these fixes."
+          else
+            level=error title="Prek failed"
+            message="Prek found issues that cannot be fixed automatically. Run \`prek run --all-files\` locally and push the fixes."
+          fi
+          echo "::${level} title=${title}::${message}"
+          exit 1
