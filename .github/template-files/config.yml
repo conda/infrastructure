@@ -15,9 +15,14 @@ conda/infrastructure:
   - .github/workflows/stale.yml
   - .github/workflows/lock.yml
 
-  # [optional] prek lint check & autofix
+  # [optional] prek lint check & autofix (requires .pre-commit-config.yaml)
+  # Also requires the prek::autofix label from .github/global.yml and the
+  # CONDA_LINT_CLIENT_ID variable and CONDA_LINT_PRIVATE_KEY secret from the
+  # conda-lint GitHub App.
   - src: templates/workflows/prek-check.yml
     dst: .github/workflows/prek-check.yml
+  - src: templates/workflows/prek-request.yml
+    dst: .github/workflows/prek-request.yml
   - src: templates/workflows/prek-autofix.yml
     dst: .github/workflows/prek-autofix.yml
 

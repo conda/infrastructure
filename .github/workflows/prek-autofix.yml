@@ -2,15 +2,15 @@
 
 name: Prek Autofix
 
-# Triggered by labeling a pull request with prek::autofix. Adding the label
-# re-runs Prek Check; that unprivileged run uploads the fixes as an artifact,
-# and this workflow consumes it in the base repository's context and pushes it
-# to the pull request head. There is no manual dispatch, and without the label
-# this workflow does nothing.
+# Triggered by Prek Request when a maintainer adds the prek::autofix label, or
+# by Prek Check completing while the label is present. It consumes the artifact
+# from the most recent completed Prek Check run for the head commit and pushes
+# it to the pull request head. Without the label this workflow does nothing.
 on: # zizmor: ignore[dangerous-triggers] applies a patch artifact, never checks out or runs PR code
   workflow_run:
     workflows:
       - Prek Check
+      - Prek Request
     types:
       - completed
 
@@ -26,67 +26,142 @@ jobs:
     if: >-
       !github.event.repository.fork
       && github.event.workflow_run.event == 'pull_request'
-      && github.event.workflow_run.conclusion == 'failure'
+      && (
+        github.event.workflow_run.conclusion == 'success'
+        || github.event.workflow_run.conclusion == 'failure'
+      )
     runs-on: ubuntu-latest
     permissions:
-      actions: read # download the patch uploaded by Prek Check
+      actions: read # list runs and download the patch
       contents: read # read the commit while resolving the pull request
       pull-requests: read # resolve the pull request by head commit
     env:
+      AUTOFIX_LABEL: prek::autofix
+      # Branch protection should require this status, not the Prek workflow check.
+      STATUS_CONTEXT: prek
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Resolve pull request
         id: pr
+        env:
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           # template-files-raw
-          triggered=false
-          pr=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}/pulls" \
-            --jq 'map(select(.state == "open")) | .[0] // empty')
-          if [[ -n "$pr" ]]; then
-            labels=$(jq --raw-output '[.labels[].name] | join(",")' <<< "$pr")
-            sha=$(jq --raw-output '.head.sha' <<< "$pr")
-            if [[ ",${labels}," == *",prek::autofix,"* && "$sha" == "$HEAD_SHA" ]]; then
-              triggered=true
-              {
-                echo "number=$(jq --raw-output '.number' <<< "$pr")"
-                echo "head_repo=$(jq --raw-output '.head.repo.full_name' <<< "$pr")"
-                echo "head_branch=$(jq --raw-output '.head.ref' <<< "$pr")"
-                echo "head_sha=${sha}"
-              } >> "$GITHUB_OUTPUT"
-            fi
+          number=
+          autofix=false
+          # The commits/<sha>/pulls endpoint returns nothing for fork commits,
+          # so filter open pull requests by their head instead.
+          if [[ -n "${HEAD_OWNER:-}" && -n "${HEAD_BRANCH:-}" ]]; then
+            pr=$(gh api --method GET "repos/${GH_REPO}/pulls" \
+              -f state=open -f "head=${HEAD_OWNER}:${HEAD_BRANCH}" \
+              | jq --arg sha "$HEAD_SHA" \
+                'map(select(.head.sha == $sha)) | .[0] // empty')
           fi
-          echo "triggered=${triggered}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${pr:-}" ]]; then
+            number=$(jq --raw-output '.number' <<< "$pr")
+            labels=$(jq --raw-output '[.labels[].name] | join(",")' <<< "$pr")
+            if [[ ",${labels}," == *",${AUTOFIX_LABEL},"* ]]; then
+              autofix=true
+            fi
+            {
+              echo "number=${number}"
+              echo "autofix=${autofix}"
+              echo "head_repo=$(jq --raw-output '.head.repo.full_name' <<< "$pr")"
+              echo "head_branch=$(jq --raw-output '.head.ref' <<< "$pr")"
+              echo "head_sha=$(jq --raw-output '.head.sha' <<< "$pr")"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          # template-files-endraw
+
+      - name: Find check run
+        id: check
+        if: steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # template-files-raw
+          run=$(gh api --method GET \
+            "repos/${GH_REPO}/actions/workflows/prek-check.yml/runs" \
+            -f head_sha="$HEAD_SHA" -f status=completed -f per_page=1 \
+            --jq '.workflow_runs[0] // empty')
+          if [[ -n "$run" ]]; then
+            id=$(jq --raw-output '.id' <<< "$run")
+            artifacts=$(gh api --paginate --slurp \
+              "repos/${GH_REPO}/actions/runs/${id}/artifacts" | jq '[.[].artifacts[]]')
+            jobs=$(gh api "repos/${GH_REPO}/actions/runs/${id}/jobs")
+            url=$(jq --raw-output \
+              '[.jobs[] | select(.conclusion == "failure")] | first | .html_url // empty' \
+              <<< "$jobs")
+            if [[ -z "$url" ]]; then
+              url=$(jq --raw-output '.jobs[0].html_url // empty' <<< "$jobs")
+            fi
+            age=$(( $(date +%s) - $(date --date="$(jq --raw-output '.updated_at' <<< "$run")" +%s) ))
+            {
+              echo "id=${id}"
+              echo "conclusion=$(jq --raw-output '.conclusion' <<< "$run")"
+              echo "url=${url}"
+              echo "artifact_id=$(jq --raw-output \
+                '[.[] | select(.name == "prek-fixes" and (.expired | not))] | first | .id // empty' \
+                <<< "$artifacts")"
+              echo "age=${age}"
+            } >> "$GITHUB_OUTPUT"
+          fi
           # template-files-endraw
 
       - name: Create app token
         id: app
-        if: steps.pr.outputs.triggered == 'true'
+        if: >-
+          steps.pr.outputs.number != ''
+          && steps.check.outputs.id != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.CONDA_LINT_CLIENT_ID }}
           # zizmor: ignore[secrets-outside-env] org-level secret, no environment used
           private-key: ${{ secrets.CONDA_LINT_PRIVATE_KEY }}
+          permission-actions: write # re-run Prek Check when the patch expired
           permission-contents: write # push the fix commit
-          permission-issues: write # remove the label and comment
-          permission-pull-requests: write # comment on the pull request
+          permission-issues: write # remove the label
+          permission-pull-requests: write # label mutations on the pull request
+          permission-statuses: write # publish the autofix commit status
+
+      - name: Mark autofix running
+        if: >-
+          steps.pr.outputs.autofix == 'true'
+          && steps.check.outputs.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
+          TARGET_URL: ${{ steps.check.outputs.url }}
+        run: |
+          gh api "repos/${GH_REPO}/statuses/${SHA}" \
+            -f state=pending \
+            -f context="$STATUS_CONTEXT" \
+            -f description="Applying prek fixes" \
+            -f target_url="$TARGET_URL"
 
       - name: Download fixes
         id: download
-        if: steps.pr.outputs.triggered == 'true'
+        if: >-
+          steps.pr.outputs.autofix == 'true'
+          && steps.check.outputs.conclusion == 'failure'
+          && steps.check.outputs.artifact_id != ''
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: prek-fixes
-          run-id: ${{ github.event.workflow_run.id }}
+          artifact-ids: ${{ steps.check.outputs.artifact_id }}
+          run-id: ${{ steps.check.outputs.id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prek-fixes
 
       # The patch comes from an unprivileged run and is treated as data only.
       - name: Validate patch
         id: patch
-        if: steps.pr.outputs.triggered == 'true'
+        if: >-
+          steps.pr.outputs.autofix == 'true'
+          && steps.check.outputs.conclusion == 'failure'
         env:
           PATCH: ${{ runner.temp }}/prek-fixes/prek.patch
         run: |
@@ -123,7 +198,7 @@ jobs:
           PATCH: ${{ runner.temp }}/prek-fixes/prek.patch
         run: |
           # template-files-raw
-          pushed=false
+          pushed=false sha=
           reason=
           if ! git clone --quiet --depth 1 --branch "$HEAD_BRANCH" \
             "https://github.com/${HEAD_REPO}.git" pr; then
@@ -137,6 +212,7 @@ jobs:
             git -C pr -c user.name="${APP_SLUG}[bot]" \
               -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
               commit --quiet --message 'style: apply prek fixes'
+            sha=$(git -C pr rev-parse HEAD)
             auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
             echo "::add-mask::${auth}"
             if git -C pr -c http.extraheader="AUTHORIZATION: basic ${auth}" \
@@ -147,51 +223,75 @@ jobs:
               reason=push-failed
             fi
           fi
-          echo "pushed=${pushed}" >> "$GITHUB_OUTPUT"
-          echo "reason=${reason}" >> "$GITHUB_OUTPUT"
+          {
+            echo "pushed=${pushed}"
+            echo "reason=${reason}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
           # template-files-endraw
 
       - name: Report
         if: >-
           always()
-          && steps.pr.outputs.triggered == 'true'
+          && steps.pr.outputs.number != ''
+          && steps.check.outputs.id != ''
           && steps.app.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          AGE: ${{ steps.check.outputs.age }}
+          AUTOFIX: ${{ steps.pr.outputs.autofix }}
+          CHECK_RUN_ID: ${{ steps.check.outputs.id }}
+          CONCLUSION: ${{ steps.check.outputs.conclusion }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          NEW_SHA: ${{ steps.push.outputs.sha }}
           PR: ${{ steps.pr.outputs.number }}
           PUSHED: ${{ steps.push.outputs.pushed }}
           REASON: ${{ steps.patch.outputs.reason }}${{ steps.push.outputs.reason }}
+          TARGET_URL: ${{ steps.check.outputs.url }}
         run: |
           # template-files-raw
-          gh pr edit "$PR" --remove-label prek::autofix || true
-          if [[ "$PUSHED" == "true" ]]; then
-            exit 0
+          if [[ "$AUTOFIX" == "true" ]]; then
+            if [[ "$DOWNLOAD" != "success" && "$AGE" -gt 90000 ]]; then
+              gh api --method POST \
+                "repos/${GH_REPO}/actions/runs/${CHECK_RUN_ID}/rerun-failed-jobs"
+              exit 0
+            fi
+            gh pr edit "$PR" --remove-label "$AUTOFIX_LABEL" || true
           fi
-          case "$REASON" in
-            workflows)
-              body=$(cat <<'EOF'
-          Prek fixes include changes under `.github/workflows/`, which the bot cannot push. Run `prek run --all-files` locally and push the fixes.
-          EOF
-              )
-              ;;
-            stale)
-              body=$(cat <<'EOF'
-          The pull request branch moved while the check was running. Add the `prek::autofix` label again.
-          EOF
-              )
-              ;;
-            push-failed)
-              body=$(cat <<'EOF'
-          Could not push the prek fixes. If this pull request is from a fork, the author needs to enable **Allow edits by maintainers**, then add the `prek::autofix` label again.
-          EOF
-              )
-              ;;
-            *)
-              body=$(cat <<'EOF'
-          Prek found issues that the bot could not apply automatically. Run `prek run --all-files` locally and push the fixes.
-          EOF
-              )
-              ;;
-          esac
-          gh pr comment "$PR" --body "$body"
+          if [[ "$PUSHED" == "true" ]]; then
+            state=success sha="$NEW_SHA"
+            description="Pushed prek fixes in \`${NEW_SHA:0:7}\`"
+          elif [[ "$CONCLUSION" == "success" ]]; then
+            state=success sha="$HEAD_SHA"
+            description="Prek passes"
+          elif [[ "$AUTOFIX" != "true" ]]; then
+            state=failure sha="$HEAD_SHA"
+            description="Prek failed; add the \`${AUTOFIX_LABEL}\` label or run \`prek run --all-files\` locally"
+          else
+            state=failure sha="$HEAD_SHA"
+            if [[ "$DOWNLOAD" != "success" ]]; then
+              description="Patch unavailable; run \`prek run --all-files\` locally"
+            else
+              case "$REASON" in
+                workflows)
+                  description="Fixes touch \`.github/workflows\`; run \`prek run --all-files\` locally"
+                  ;;
+                stale)
+                  description="Branch moved during the check; re-add the \`${AUTOFIX_LABEL}\` label"
+                  ;;
+                push-failed)
+                  description="Push denied; enable Allow edits by maintainers, then re-add the \`${AUTOFIX_LABEL}\` label"
+                  ;;
+                *)
+                  description="Prek found issues the bot cannot fix; run \`prek run --all-files\` locally"
+                  ;;
+              esac
+            fi
+          fi
+          gh api "repos/${GH_REPO}/statuses/${sha}" \
+            -f state="$state" \
+            -f context="$STATUS_CONTEXT" \
+            -f description="$description" \
+            -f target_url="$TARGET_URL"
           # template-files-endraw
