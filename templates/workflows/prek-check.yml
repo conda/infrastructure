@@ -1,0 +1,77 @@
+# edit this in [[ source.html_url ]]
+
+name: Prek Check
+
+# Check only. This workflow never writes to the repository or the pull request;
+# fixes are pushed by prek-autofix.yml, and only when a maintainer adds the
+# prek::autofix label.
+on:
+  push:
+    branches:
+      - main
+      - '[0-9].*.x'
+      - '[0-9][0-9].*.x'
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prek-check:
+    name: Prek Check
+    if: '!github.event.repository.fork'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Check out the PR head, not the merge commit, so the patch that
+          # prek-autofix.yml applies matches the branch it is pushed to.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # prek needs conda on PATH for `language: conda` hooks (prettier-conda,
+      # yamllint-conda). With no installer version this reuses the bundled
+      # Miniconda from the runner image and puts its condabin on PATH.
+      - name: Set up conda
+        uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4.1.0
+        with:
+          auto-activate: false
+          activate-environment: ''
+          conda-remove-defaults: true
+
+      - name: Run prek
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        env:
+          PREK_CONDA_INSTALLER: conda
+        # latest-known resolves from the pinned action's bundled checksums, so
+        # prek moves only when Dependabot bumps the action (latest would float).
+        with:
+          prek-version: 'latest-known'
+
+      # Hand the fixes to prek-autofix.yml as a patch. Staging is local to the
+      # ephemeral runner; nothing is committed or pushed here.
+      - name: Capture fixes
+        if: failure()
+        run: |
+          git add --all
+          git diff --binary --cached --no-color > "${RUNNER_TEMP}/prek.patch"
+
+      - name: Upload fixes
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prek-fixes
+          path: ${{ runner.temp }}/prek.patch
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1

@@ -40,6 +40,9 @@
 - name: dependencies
   description: '[bot] PRs that update a dependency file'
   color: '#0366d6'
+- name: prek::autofix
+  description: request that the prek bot push lint fixes to this pull request
+  color: '#ededed'
 
 # Sync
 - name: sync::anaconda
