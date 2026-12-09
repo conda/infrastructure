@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  prek:
-    name: Prek
+  prek-check:
+    name: Prek Check
     if: '!github.event.repository.fork'
     runs-on: ubuntu-latest
     permissions:
@@ -73,4 +73,5 @@ jobs:
           name: prek-fixes
           path: ${{ runner.temp }}/prek.patch
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 1

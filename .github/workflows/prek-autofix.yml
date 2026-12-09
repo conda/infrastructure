@@ -2,10 +2,10 @@
 
 name: Prek Autofix
 
-# Triggered by Prek Request when a maintainer adds the prek::autofix label, or
-# by Prek Check completing while the label is present. It consumes the artifact
-# from the most recent completed Prek Check run for the head commit and pushes
-# it to the pull request head. Without the label this workflow does nothing.
+# Runs after every Prek Check and Prek Request completion. It publishes the
+# prek commit status for the head commit, and only pushes when the
+# prek::autofix label is present, in which case it consumes the artifact from
+# the most recent completed Prek Check run.
 on: # zizmor: ignore[dangerous-triggers] applies a patch artifact, never checks out or runs PR code
   workflow_run:
     workflows:
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  autofix:
+  prek-autofix:
     name: Prek Autofix
     if: >-
       !github.event.repository.fork
@@ -32,12 +32,11 @@ jobs:
       )
     runs-on: ubuntu-latest
     permissions:
-      actions: read # list runs and download the patch
-      contents: read # read the commit while resolving the pull request
-      pull-requests: read # resolve the pull request by head commit
+      actions: read # list runs, jobs, and download the patch
+      pull-requests: read # resolve the pull request by head
     env:
       AUTOFIX_LABEL: prek::autofix
-      # Branch protection should require this status, not the Prek workflow check.
+      # Branch protection should require this status instead of a workflow check.
       STATUS_CONTEXT: prek
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
@@ -85,7 +84,7 @@ jobs:
           # template-files-raw
           run=$(gh api --method GET \
             "repos/${GH_REPO}/actions/workflows/prek-check.yml/runs" \
-            -f head_sha="$HEAD_SHA" -f status=completed -f per_page=1 \
+            -f head_sha="$HEAD_SHA" -f status=completed -f event=pull_request -f per_page=1 \
             --jq '.workflow_runs[0] // empty')
           if [[ -n "$run" ]]; then
             id=$(jq --raw-output '.id' <<< "$run")
@@ -209,18 +208,24 @@ jobs:
             reason=apply-failed
           else
             git -C pr add --all
-            git -C pr -c user.name="${APP_SLUG}[bot]" \
-              -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
-              commit --quiet --message 'style: apply prek fixes'
-            sha=$(git -C pr rev-parse HEAD)
-            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
-            echo "::add-mask::${auth}"
-            if git -C pr -c http.extraheader="AUTHORIZATION: basic ${auth}" \
-              push --force-with-lease="refs/heads/${HEAD_BRANCH}:${HEAD_SHA}" \
-              "https://github.com/${HEAD_REPO}.git" "HEAD:${HEAD_BRANCH}"; then
-              pushed=true
+            # Check the applied paths, not just the diff headers: a rename can
+            # introduce a .github/workflows path that the a/ side misses.
+            if git -C pr diff --cached --name-only | grep -qE '^(\.git|\.github/workflows)/'; then
+              reason=workflows
             else
-              reason=push-failed
+              git -C pr -c user.name="${APP_SLUG}[bot]" \
+                -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
+                commit --quiet --message 'style: apply prek fixes'
+              sha=$(git -C pr rev-parse HEAD)
+              auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
+              echo "::add-mask::${auth}"
+              if git -C pr -c http.extraheader="AUTHORIZATION: basic ${auth}" \
+                push --force-with-lease="refs/heads/${HEAD_BRANCH}:${HEAD_SHA}" \
+                "https://github.com/${HEAD_REPO}.git" "HEAD:${HEAD_BRANCH}"; then
+                pushed=true
+              else
+                reason=push-failed
+              fi
             fi
           fi
           {
@@ -251,13 +256,13 @@ jobs:
           TARGET_URL: ${{ steps.check.outputs.url }}
         run: |
           # template-files-raw
-          if [[ "$AUTOFIX" == "true" ]]; then
-            if [[ "$DOWNLOAD" != "success" && "$AGE" -gt 90000 ]]; then
-              gh api --method POST \
-                "repos/${GH_REPO}/actions/runs/${CHECK_RUN_ID}/rerun-failed-jobs"
-              exit 0
-            fi
-            gh pr edit "$PR" --remove-label "$AUTOFIX_LABEL" || true
+          # Re-run only a failed check whose artifact is past the 1-day
+          # retention; a passing run has no artifact to regenerate.
+          if [[ "$AUTOFIX" == "true" && "$CONCLUSION" == "failure" \
+            && "$DOWNLOAD" != "success" && "$AGE" -gt 86700 ]]; then
+            gh api --method POST \
+              "repos/${GH_REPO}/actions/runs/${CHECK_RUN_ID}/rerun-failed-jobs"
+            exit 0
           fi
           if [[ "$PUSHED" == "true" ]]; then
             state=success sha="$NEW_SHA"
@@ -294,4 +299,7 @@ jobs:
             -f context="$STATUS_CONTEXT" \
             -f description="$description" \
             -f target_url="$TARGET_URL"
+          if [[ "$AUTOFIX" == "true" ]]; then
+            gh pr edit "$PR" --remove-label "$AUTOFIX_LABEL" || true
+          fi
           # template-files-endraw

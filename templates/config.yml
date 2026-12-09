@@ -59,9 +59,11 @@ conda/infrastructure:
   #     news_directory: releases/news
 
   # [optional] prek lint check & autofix (requires .pre-commit-config.yaml)
-  # Also requires the prek::autofix label from .github/global.yml and the
-  # CONDA_LINT_CLIENT_ID variable and CONDA_LINT_PRIVATE_KEY secret from the
-  # conda-lint GitHub App.
+  # Add all three workflows together. Branch protection should require the
+  # prek commit status instead of a workflow check; it is published by
+  # the conda-lint app. Also requires the prek::autofix label from
+  # .github/global.yml and the CONDA_LINT_CLIENT_ID variable and
+  # CONDA_LINT_PRIVATE_KEY secret.
   # - src: templates/workflows/prek-check.yml
   #   dst: .github/workflows/prek-check.yml
   # - src: templates/workflows/prek-request.yml

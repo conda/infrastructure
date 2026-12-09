@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  request:
+  prek-request:
     name: Prek Request
     # Job-level `if` cannot read the `env` context, so the label is literal.
     if: >-
