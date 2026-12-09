@@ -1,0 +1,35 @@
+# edit this in [[ source.html_url ]]
+
+name: Prek Request
+
+# Requests an autofix. This workflow runs no checks itself; its completion
+# triggers Prek Autofix, which consumes the artifact from the most recent
+# Prek Check run for the head commit. Keeping the label trigger out of Prek
+# Check means a label event cannot replace the required Prek check with a
+# skipped run.
+on:
+  pull_request:
+    types:
+      - labeled
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  request:
+    name: Prek Request
+    # Job-level `if` cannot read the `env` context, so the label is literal.
+    if: >-
+      !github.event.repository.fork
+      && github.event.label.name == 'prek::autofix'
+    runs-on: ubuntu-slim
+    permissions: {}
+    steps:
+      - name: Acknowledge
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          echo "Autofix requested for #${PR}"
