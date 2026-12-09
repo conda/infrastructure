@@ -29,6 +29,8 @@ concurrency:
 jobs:
   prek:
     name: Prek
+    # The job-level `if` cannot read the `env` context, so the label is literal
+    # here; every other use reads $AUTOFIX_LABEL.
     if: >-
       !github.event.repository.fork
       && (
@@ -39,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      AUTOFIX_LABEL: prek::autofix
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,17 +96,17 @@ jobs:
       - name: Report prek failure
         if: steps.prek.outcome == 'failure'
         env:
-          AUTOFIX: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'prek::autofix') }}
+          AUTOFIX_REQUESTED: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, env.AUTOFIX_LABEL) }}
         run: |
           if test "${GITHUB_EVENT_NAME}" != "pull_request"; then
             level=error title="Prek failed"
             message="Run \`prek run --all-files\` locally and push the fixes."
-          elif test "${AUTOFIX}" = "true"; then
+          elif test "${AUTOFIX_REQUESTED}" = "true"; then
             level=notice title="Prek autofix queued"
-            message="The \`prek::autofix\` label is set; the bot will push the fixes."
+            message="The \`${AUTOFIX_LABEL}\` label is set; the bot will push the fixes."
           elif test -s "$RUNNER_TEMP/prek.patch"; then
             level=warning title="Prek fixes available"
-            message="Add the \`prek::autofix\` label to this pull request to have the bot push these fixes."
+            message="Add the \`${AUTOFIX_LABEL}\` label to this pull request to have the bot push these fixes."
           else
             level=error title="Prek failed"
             message="Prek found issues that cannot be fixed automatically. Run \`prek run --all-files\` locally and push the fixes."

@@ -33,6 +33,7 @@ jobs:
       contents: read # read the commit while resolving the pull request
       pull-requests: read # resolve the pull request by head commit
     env:
+      AUTOFIX_LABEL: prek::autofix
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -55,7 +56,7 @@ jobs:
           fi
           if [[ -n "${pr:-}" ]]; then
             labels=$(jq --raw-output '[.labels[].name] | join(",")' <<< "$pr")
-            if [[ ",${labels}," == *",prek::autofix,"* ]]; then
+            if [[ ",${labels}," == *",${AUTOFIX_LABEL},"* ]]; then
               triggered=true
               {
                 echo "number=$(jq --raw-output '.number' <<< "$pr")"
@@ -171,34 +172,22 @@ jobs:
           REASON: ${{ steps.patch.outputs.reason }}${{ steps.push.outputs.reason }}
         run: |
           # template-files-raw [%- raw %]
-          gh pr edit "$PR" --remove-label prek::autofix || true
+          gh pr edit "$PR" --remove-label "$AUTOFIX_LABEL" || true
           if [[ "$PUSHED" == "true" ]]; then
             exit 0
           fi
           case "$REASON" in
             workflows)
-              body=$(cat <<'EOF'
-          Prek fixes include changes under `.github/workflows/`, which the bot cannot push. Run `prek run --all-files` locally and push the fixes.
-          EOF
-              )
+              body="Prek fixes include changes under \`.github/workflows/\`, which the bot cannot push. Run \`prek run --all-files\` locally and push the fixes."
               ;;
             stale)
-              body=$(cat <<'EOF'
-          The pull request branch moved while the check was running. Add the `prek::autofix` label again.
-          EOF
-              )
+              body="The pull request branch moved while the check was running. Add the \`${AUTOFIX_LABEL}\` label again."
               ;;
             push-failed)
-              body=$(cat <<'EOF'
-          Could not push the prek fixes. If this pull request is from a fork, the author needs to enable **Allow edits by maintainers**, then add the `prek::autofix` label again.
-          EOF
-              )
+              body="Could not push the prek fixes. If this pull request is from a fork, the author needs to enable **Allow edits by maintainers**, then add the \`${AUTOFIX_LABEL}\` label again."
               ;;
             *)
-              body=$(cat <<'EOF'
-          Prek found issues that the bot could not apply automatically. Run `prek run --all-files` locally and push the fixes.
-          EOF
-              )
+              body="Prek found issues that the bot could not apply automatically. Run \`prek run --all-files\` locally and push the fixes."
               ;;
           esac
           gh pr comment "$PR" --body "$body"
