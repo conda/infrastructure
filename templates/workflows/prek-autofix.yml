@@ -178,17 +178,23 @@ jobs:
           fi
           case "$REASON" in
             workflows)
-              body="Prek fixes include changes under \`.github/workflows/\`, which the bot cannot push. Run \`prek run --all-files\` locally and push the fixes."
+              level=WARNING
+              message="Prek fixes include changes under \`.github/workflows/\`, which the bot cannot push. Run \`prek run --all-files\` locally and push the fixes."
               ;;
             stale)
-              body="The pull request branch moved while the check was running. Add the \`${AUTOFIX_LABEL}\` label again."
+              level=NOTE
+              message="The pull request branch moved while the check was running. Add the \`${AUTOFIX_LABEL}\` label again."
               ;;
             push-failed)
-              body="Could not push the prek fixes. If this pull request is from a fork, the author needs to enable **Allow edits by maintainers**, then add the \`${AUTOFIX_LABEL}\` label again."
+              level=WARNING
+              message="Could not push the prek fixes. If this pull request is from a fork, the author needs to enable **Allow edits by maintainers**, then add the \`${AUTOFIX_LABEL}\` label again."
               ;;
             *)
-              body="Prek found issues that the bot could not apply automatically. Run \`prek run --all-files\` locally and push the fixes."
+              level=NOTE
+              message="Prek found issues that the bot could not apply automatically. Run \`prek run --all-files\` locally and push the fixes."
               ;;
           esac
+          body="> [!${level}]
+          > ${message}"
           gh pr comment "$PR" --body "$body"
           # template-files-endraw [%- endraw %]
