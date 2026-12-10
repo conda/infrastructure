@@ -61,4 +61,5 @@ updates:
     cooldown:
       default-days: 7
   [%- endif %]
-[% include 'dependabot_extras.yml' ignore missing -%]
+  # template-files-set [%- set extras %][% include 'dependabot_extras.yml' ignore missing %][% endset %]
+  # template-files-expression [[ "\n" + (extras | dedent | indent(2, first=true)).strip("\n") if extras else "" ]]
