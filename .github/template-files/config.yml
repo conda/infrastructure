@@ -43,3 +43,11 @@ conda/infrastructure:
       github_actions: true
       pre_commit: true
       docs: false
+
+  # [optional] pre-commit/prek
+  - src: templates/pre-commit-config.yaml
+    dst: .pre-commit-config.yaml
+    with:
+      yaml: true
+      toml: true
+      codespell: true
