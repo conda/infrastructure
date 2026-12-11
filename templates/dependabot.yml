@@ -2,17 +2,12 @@
 
 version: 2
 updates:
-  [%- set gha_spec = github_actions | default(true) -%]
-  [%- set gha_dirs = ['/.github/workflows'] -%]
-  [%- if gha_spec is mapping -%]
-    [%- set gha_dirs = gha_spec.directories | default(['/.github/workflows']) -%]
-    [%- if gha_dirs is string -%]
-      [%- set gha_dirs = [gha_dirs] -%]
-    [%- endif -%]
-  [%- endif -%]
-  [%- if gha_spec %]
+  # template-files-set [%- set gha_dirs = (github_actions.directories if github_actions is mapping else github_actions) | default(true) %]
+  # template-files-set [%- set gha_dirs = ['/.github/workflows/'] if gha_dirs is true else gha_dirs %]
+  # template-files-set [%- set gha_dirs = [gha_dirs] if gha_dirs is string else gha_dirs %]
+  # template-files-if [%- if gha_dirs %]
   - package-ecosystem: github-actions
-    directories: [[ gha_dirs | tojson ]]
+    directories: [[gha_dirs | tojson]]
     schedule:
       interval: weekly
     groups:
@@ -24,8 +19,8 @@ updates:
       exclude:
         - conda/actions
         - conda/actions/*
-  [%- endif %]
-  [%- if pre_commit | default(false) %]
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if pre_commit | default(false) %]
   - package-ecosystem: pre-commit
     directory: /
     schedule:
@@ -36,22 +31,15 @@ updates:
           - '*'
     cooldown:
       default-days: 7
-  [%- endif %]
-  [%- set docs_spec = docs | default(false) -%]
-  [%- set docs_eco = false -%]
-  [%- set docs_dirs = ['/docs/'] -%]
-  [%- if docs_spec is mapping and docs_spec -%]
-    [%- set docs_eco = docs_spec['package-ecosystem'] | default('pip') -%]
-    [%- set docs_dirs = docs_spec.directories | default(['/docs/']) -%]
-    [%- if docs_dirs is string -%]
-      [%- set docs_dirs = [docs_dirs] -%]
-    [%- endif -%]
-  [%- elif docs_spec -%]
-    [%- set docs_eco = 'pip' if docs_spec is true else docs_spec -%]
-  [%- endif -%]
-  [%- if docs_eco %]
-  - package-ecosystem: [[ docs_eco ]]
-    directories: [[ docs_dirs | tojson ]]
+  # template-files-endif [%- endif %]
+  # template-files-set [%- set docs_dirs = (docs.directories if docs is mapping else docs) | default(false) %]
+  # template-files-set [%- set docs_dirs = ['/docs/'] if docs_dirs is true else docs_dirs %]
+  # template-files-set [%- set docs_dirs = [docs_dirs] if docs_dirs is string else docs_dirs %]
+  # template-files-if [%- if docs_dirs %]
+  # template-files-set [%- set docs_eco = docs['package-ecosystem'] if docs is mapping else (true if docs_dirs else false) %]
+  # template-files-set [%- set docs_eco = 'pip' if docs_eco is true else docs_eco %]
+  - package-ecosystem: [[docs_eco]]
+    directories: [[docs_dirs | tojson]]
     schedule:
       interval: monthly
     groups:
@@ -60,6 +48,6 @@ updates:
           - '*'
     cooldown:
       default-days: 7
-  [%- endif %]
+  # template-files-endif [%- endif %]
   # template-files-set [%- set extras %][% include 'dependabot_extras.yml' ignore missing %][% endset %]
-  # template-files-expression [[ "\n" + (extras | dedent | indent(2, first=true)).strip("\n") if extras else "" ]]
+  # template-files-expression [[- "\n" + (extras | dedent | indent(2, first=true)).strip("\n") if extras else "" ]]
