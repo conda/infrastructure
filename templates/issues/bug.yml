@@ -33,9 +33,8 @@ body:
       description: What should have happened instead? Please provide as many details as possible. The more information provided, the more likely we are able to replicate your problem and offer a solution.
     validations:
       required: true
-[% set details %][% include 'issue_template_details.yml' ignore missing %][% endset -%]
-[% set details = details.lstrip('\n') -%]
-[[ details | dedent | indent(2, first=true) if details else '' ]]
+  # template-files-set [%- set details %][% include 'issue_template_details.yml' ignore missing %][% endset %]
+  # template-files-expression [[- "\n" + (details | dedent | indent(2, first=true)).strip("\n") if details else "" ]]
   - type: textarea
     id: context
     attributes:
