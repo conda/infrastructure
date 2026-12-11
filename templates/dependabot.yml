@@ -3,9 +3,8 @@
 version: 2
 updates:
   # template-files-set [%- set gha_dirs = (github_actions.directories if github_actions is mapping else github_actions) | default(true) %]
-  # template-files-set [%- set gha_dirs = ['/.github/workflows/'] if gha_dirs is true else gha_dirs %]
+  # template-files-if [%- if gha_dirs %][% set gha_dirs = ['/.github/workflows/'] if gha_dirs is true else gha_dirs %]
   # template-files-set [%- set gha_dirs = [gha_dirs] if gha_dirs is string else gha_dirs %]
-  # template-files-if [%- if gha_dirs %]
   - package-ecosystem: github-actions
     directories: [[gha_dirs | tojson]]
     schedule:
@@ -32,12 +31,12 @@ updates:
     cooldown:
       default-days: 7
   # template-files-endif [%- endif %]
-  # template-files-set [%- set docs_dirs = (docs.directories if docs is mapping else docs) | default(false) %]
-  # template-files-set [%- set docs_dirs = ['/docs/'] if docs_dirs is true else docs_dirs %]
+  # template-files-set [%- if docs is defined and docs is not sameas false %]
+  # template-files-set [%- set docs_eco = docs['package-ecosystem'] | default('pip') if docs is mapping else ('pip' if docs is true else docs) %]
+  # template-files-set [%- set docs_dirs = docs.directories | default(['/docs/']) if docs is mapping else ['/docs/'] %]
   # template-files-set [%- set docs_dirs = [docs_dirs] if docs_dirs is string else docs_dirs %]
-  # template-files-if [%- if docs_dirs %]
-  # template-files-set [%- set docs_eco = docs['package-ecosystem'] if docs is mapping else (true if docs_dirs else false) %]
-  # template-files-set [%- set docs_eco = 'pip' if docs_eco is true else docs_eco %]
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if docs_dirs | default([]) %]
   - package-ecosystem: [[docs_eco]]
     directories: [[docs_dirs | tojson]]
     schedule:
