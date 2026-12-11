@@ -130,6 +130,22 @@ conda/infrastructure:
   #       package-ecosystem: <conda|pip>
   #       directories: [/docs/]
 
+  # [optional] pre-commit/prek
+  # - src: templates/pre-commit-config.yaml
+  #   dst: .pre-commit-config.yaml
+  #   with:
+  #     exclude: ^pattern$              # optional top-level `exclude:`, omitted when unset
+  #     whitespace: <true|false>        # default true
+  #     merge_conflict: <true|false>    # default true
+  #     ruff: <true|false>              # default true
+  #     json: <true|format|check|false> # default false
+  #     toml: <true|format|check|false> # default false
+  #     yaml: <true|format|check|false> # default false
+  #     codespell: <true|false>         # default false
+  #     actions: <true|false>           # default true
+  #     prek: <true|false>              # default false (awaiting `prek lint`, see template)
+  #     meta: <true|false>              # default true
+
   # [optional] rever release files
   # Select one of the following:
   # conda and conda-build release file or

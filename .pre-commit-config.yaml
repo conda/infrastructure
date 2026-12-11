@@ -1,23 +1,9 @@
+# edit this in https://github.com/conda/infrastructure
+
+# template-files-expression
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
-    hooks:
-      # standard end of line/end of file cleanup
-      - id: mixed-line-ending
-      - id: end-of-file-fixer
-      - id: trailing-whitespace
-      # ensure syntaxes are valid
-      - id: check-toml
-      - id: check-yaml
-        # exclude files that contain jinja templating directives
-        exclude: |
-          (?x)^(
-            templates/issues/bug.yml|
-            templates/dependabot.yml|
-            \.github/template-files/templates/dependabot_extras.yml
-          )
-      # catch git merge/rebase problems
-      - id: check-merge-conflict
+  # template-files-set
+  # template-files-expression
   - repo: local
     hooks:
       - id: sort-json
@@ -27,19 +13,40 @@ repos:
         files: ^.clabot$
         require_serial: true
         args: [--sort-keys=contributors]
+  # template-files-if
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: mixed-line-ending
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  # template-files-endif
+  # template-files-if
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+  # template-files-endif
+  # template-files-if
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # frozen: v0.17.6
     hooks:
       # lint & attempt to correct failures (e.g. pyupgrade)
       - id: ruff-check
         args: [--fix]
-      # compatible replacement for black
+      # compatible replacement for black; also formats code in docstrings
+      # when [tool.ruff.format] docstring-code-format is enabled
       - id: ruff-format
+  # template-files-endif
+  # template-files-if
+  # template-files-if
   - repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
     rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f # frozen: v2.16.0
     hooks:
       - id: pretty-format-toml
         args: [--autofix, --trailing-commas]
+  # template-files-elif
+  # template-files-if
   - repo: https://github.com/conda-incubator/pre-commit-mirrors-prettier
     rev: 24c47c999b0f35f38084bf4967a1f697f834bf16 # frozen: 3.9.6
     hooks:
@@ -52,73 +59,39 @@ repos:
           - --single-quote
           - --end-of-line
           - auto
-        # exclude files that contain jinja templating directives
-        exclude: |
-          (?x)^(
-            templates/issues/bug.yml|
-            templates/dependabot.yml|
-            \.github/template-files/templates/dependabot_extras.yml
-          )
-  - repo: https://github.com/conda-incubator/pre-commit-mirrors-yamllint
-    rev: 8faf172c477aada1c62ad2f22ec4a9e9a2a9af79 # frozen: 1.38.0
-    hooks:
-      - id: yamllint-conda
-        args:
-          - --config-data
-          - |
-            extends: default
-            rules:
-              line-length: disable
-              document-start: disable
-              comments-indentation: disable
-              new-lines: disable
-              braces:
-                min-spaces-inside: 1
-                max-spaces-inside: 1
-                min-spaces-inside-empty: 0
-                max-spaces-inside-empty: 0
-              comments:
-                min-spaces-from-content: 1
-              truthy:
-                check-keys: false
-        # exclude files that contain jinja templating directives
-        exclude: |
-          (?x)^(
-            templates/issues/bug.yml|
-            templates/dependabot.yml|
-            \.github/template-files/templates/dependabot_extras.yml
-          )
-  - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 5cd68003238a7d47422b94d96a5fa492667cc92c # frozen: 0.40.0
-    hooks:
-      # verify github syntaxes
-      - id: check-github-workflows
-      - id: check-dependabot
-        files: ^(\.github/dependabot\.yml|templates/dependabot/.*\.yml)$
+  # template-files-elif
+  # template-files-if
   - repo: https://github.com/codespell-project/codespell
-    # see pyproject.toml
     rev: 57b21406f092110c18776e39b0bda50d37c945c8 # frozen: v2.4.3
     hooks:
       - id: codespell
         args: [--write-changes]
-        additional_dependencies: [tomli]
-  - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+  # template-files-endif
+  # template-files-if
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 5cd68003238a7d47422b94d96a5fa492667cc92c # frozen: 0.40.0
     hooks:
-      - id: zizmor
-        args: [--persona=auditor, --fix=safe]
+      # verify github syntaxes and dependabot config
+      - id: check-github-workflows
+      - id: check-dependabot
   - repo: https://github.com/rhysd/actionlint
     rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
     hooks:
+      # expression and shell checks the other linters do not cover
       - id: actionlint
         files: ^(\.github/workflows/|templates/workflows/)
-        exclude: |
-          (?x)^(
-            \.github/workflows/stale\.yml|
-            templates/workflows/build\.yml
-          )$
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+    hooks:
+      # security audits (pinning, injection, permissions)
+      - id: zizmor
+        args: [--persona=auditor, --fix=safe]
+  # template-files-endif
+  # template-files-if
+  # template-files-if
   - repo: meta
     # see https://pre-commit.com/#meta-hooks
     hooks:
       - id: check-hooks-apply
       - id: check-useless-excludes
+  # template-files-endif

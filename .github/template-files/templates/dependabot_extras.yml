@@ -1,13 +1,13 @@
-  - package-ecosystem: github-actions
-    directory: /templates/workflows
-    schedule:
-      interval: weekly
-    groups:
-      templates-workflows:
-        patterns:
-          - '*'
-    cooldown:
-      default-days: 7
-      exclude:
-        - conda/actions
-        - conda/actions/*
+- package-ecosystem: github-actions
+  directory: /templates/workflows
+  schedule:
+    interval: weekly
+  groups:
+    templates-workflows:
+      patterns:
+        - '*'
+  cooldown:
+    default-days: 7
+    exclude:
+      - conda/actions
+      - conda/actions/*
