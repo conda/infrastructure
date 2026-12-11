@@ -1,0 +1,125 @@
+# edit this in [[ source.html_url ]]
+
+# template-files-expression [%- if exclude is defined %][[ "\nexclude: |\n" + exclude | dedent | indent(2, first=true) ]][% endif %]
+repos:
+  # template-files-set [%- set extras %][% include 'pre_commit_extras.yml' ignore missing %][% endset %]
+  # template-files-expression [[- "\n" + (extras | dedent | indent(2, first=True)).strip("\n") if extras else "" ]]
+  # template-files-if [%- if whitespace | default(true) %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: mixed-line-ending
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if merge_conflict | default(true) %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if ruff | default(true) %]
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # frozen: v0.17.6
+    hooks:
+      # lint & attempt to correct failures (e.g. pyupgrade)
+      - id: ruff-check
+        args: [--fix]
+      # compatible replacement for black; also formats code in docstrings
+      # when [tool.ruff.format] docstring-code-format is enabled
+      - id: ruff-format
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if json in (true, "format") %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: pretty-format-json
+        args: [--autofix]
+  # template-files-elif [%- elif json == "check" %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-json
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if toml in (true, "format") %]
+  - repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
+    rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f # frozen: v2.16.0
+    hooks:
+      - id: pretty-format-toml
+        args: [--autofix, --trailing-commas]
+  # template-files-elif [%- elif toml == "check" %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-toml
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if yaml in (true, "format") %]
+  - repo: https://github.com/conda-incubator/pre-commit-mirrors-prettier
+    rev: 24c47c999b0f35f38084bf4967a1f697f834bf16 # frozen: 3.9.6
+    hooks:
+      - id: prettier-conda
+        types_or: [yaml]
+        args:
+          - --write
+          - --list-different
+          - --ignore-unknown
+          - --single-quote
+          - --end-of-line
+          - auto
+  # template-files-elif [%- elif yaml == "check" %]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-yaml
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if codespell %]
+  - repo: https://github.com/codespell-project/codespell
+    rev: 57b21406f092110c18776e39b0bda50d37c945c8 # frozen: v2.4.3
+    hooks:
+      - id: codespell
+        args: [--write-changes]
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if actions | default(true) %]
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 5cd68003238a7d47422b94d96a5fa492667cc92c # frozen: 0.40.0
+    hooks:
+      # verify github syntaxes and dependabot config
+      - id: check-github-workflows
+      - id: check-dependabot
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
+    hooks:
+      # expression and shell checks the other linters do not cover
+      - id: actionlint
+        files: ^(\.github/workflows/|templates/workflows/)
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+    hooks:
+      # security audits (pinning, injection, permissions)
+      - id: zizmor
+        args: [--persona=auditor, --fix=safe]
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if false %]
+  # Require frozen pre-commit revisions. `prek update --freeze --check` also
+  # fails on stale-but-frozen pins (it compares against the latest tag), so
+  # wait for `prek lint` (`unpinned-rev`, opt-in; `ref-version-mismatch`) before
+  # re-enabling:
+  #   - https://github.com/j178/prek/issues/2270
+  #   - https://github.com/j178/prek/issues/2146
+  - repo: local
+    hooks:
+      - id: frozen-revisions
+        name: Require frozen pre-commit revisions
+        entry: prek update --freeze --check
+        language: system
+        files: ^\.pre-commit-config\.ya?ml$
+        pass_filenames: false
+        require_serial: true
+  # template-files-endif [%- endif %]
+  # template-files-if [%- if meta | default(true) %]
+  - repo: meta
+    # see https://pre-commit.com/#meta-hooks
+    hooks:
+      - id: check-hooks-apply
+      - id: check-useless-excludes
+  # template-files-endif [%- endif %]
