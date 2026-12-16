@@ -9,6 +9,8 @@ repos:
       # ensure syntaxes are valid
       - id: check-toml
       - id: check-yaml
+        # template configs may contain multiple YAML documents
+        args: [--multi]
         # exclude files that contain jinja templating directives
         exclude: |
           (?x)^(
@@ -44,7 +46,7 @@ repos:
     rev: 24c47c999b0f35f38084bf4967a1f697f834bf16 # frozen: 3.9.6
     hooks:
       - id: prettier-conda
-        types_or: [yaml]
+        types_or: [json, yaml]
         args:
           - --write
           - --list-different
@@ -95,6 +97,9 @@ repos:
       - id: check-github-workflows
       - id: check-dependabot
         files: ^(\.github/dependabot\.yml|templates/dependabot/.*\.yml)$
+      # verify the section schemas themselves
+      - id: check-metaschema
+        files: ^\.github/template-files/.*\.schema\.json$
   - repo: https://github.com/codespell-project/codespell
     # see pyproject.toml
     rev: 57b21406f092110c18776e39b0bda50d37c945c8 # frozen: v2.4.3
