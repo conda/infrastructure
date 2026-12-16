@@ -1,7 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/conda/actions/main/template-files/config.schema.json
 conda/governance:
   # [required] community files
   - CODE_OF_CONDUCT.md
 
+---
+# yaml-language-server: $schema=./infrastructure.schema.json
 conda/infrastructure:
   # [required] general workflows
   - .github/workflows/cla.yml
