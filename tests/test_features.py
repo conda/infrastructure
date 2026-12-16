@@ -19,10 +19,10 @@ def test_release_choices():
 
 
 def test_sources_exist():
-    """Resolve every source relative to the mapping file's own directory."""
+    """Resolve every source relative to the upstream repo root."""
     for files in _choices().values():
         for entry in files:
-            assert (ROOT / "templates" / entry["src"]).is_file(), entry
+            assert (ROOT / entry["src"]).is_file(), entry
 
 
 def test_destinations_unique():
