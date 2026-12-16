@@ -2,6 +2,8 @@
 # select one with `- feature: <choice>` (e.g. cadence_release, on_demand_release)
 # and pass any per-repo values under `with:`. Individual files can still be
 # listed directly, as in the examples below.
+# A `- feature:` entry's `src` is relative to features.yml (e.g. releases/...);
+# an individual file entry's `src` is relative to this config's dir (templates/...).
 
 conda/governance:
   # [required] community files
