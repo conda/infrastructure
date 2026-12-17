@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 
 ORG = "conda-canary"
+# Label that default-branch canaries are uploaded to (anaconda.org's default).
+LABEL = "main"
 DAYS = 30
 # api.release() is a single HTTP GET per (package, version); there are
 # thousands of those, so fetch them concurrently. Read-only, so safe to
@@ -84,33 +86,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             if checked % progress_step == 0 or checked == total:
                 logger.info("Checked %d/%d release(s)", checked, total)
 
-    # Never fully empty a package's "dev" canary channel: always keep whichever
-    # release has the most recently uploaded "dev"-labeled distribution, no
-    # matter its age. A newer release under some other (or no) label doesn't
-    # count -- it isn't what people install from conda-canary/label/dev.
-    # Packages with infrequent activity (e.g. conda-launchers) may otherwise
-    # go from "one possibly-stale build" to "nothing at all" once it ages out.
-    latest = {}  # package_name -> (newest "dev" upload_time, version)
+    # Always keep, per package, the most recently uploaded "main"-labeled
+    # distribution no matter its age, so the install channel is never emptied.
+    # Non-"main" labels aren't protected: those releases are removed once stale.
+    latest = {}  # package_name -> newest "main" upload_time
     for (package_name, version), release in releases.items():
         if not release:
             continue
-        distributions = [
-            dist for dist in release["distributions"] if "dev" in dist.get("labels", [])
+        upload_times = [
+            datetime.fromisoformat(dist["upload_time"])
+            for dist in release["distributions"]
+            if LABEL in dist.get("labels", [])
         ]
-        if not distributions:
+        if not upload_times:
             continue
-        newest = max(
-            datetime.fromisoformat(dist["upload_time"]) for dist in distributions
-        )
-        if package_name not in latest or newest > latest[package_name][0]:
-            latest[package_name] = (newest, version)
+        newest = max(upload_times)
+        if package_name not in latest or newest > latest[package_name]:
+            latest[package_name] = newest
 
     for package_name, version in versions:
         release = releases[(package_name, version)]
         if release is None:
-            continue
-
-        if latest.get(package_name, (None, None))[1] == version:
             continue
 
         distributions = release["distributions"]
@@ -121,6 +117,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Parse an anaconda.org `upload_time` string into an aware datetime.
             # e.g. "2026-09-21 16:58:05.639000+00:00"
             datetime.fromisoformat(dist["upload_time"]) >= cutoff
+            for dist in distributions
+        ):
+            continue
+
+        if any(
+            LABEL in dist.get("labels", [])
+            and latest[package_name] == datetime.fromisoformat(dist["upload_time"])
             for dist in distributions
         ):
             continue
