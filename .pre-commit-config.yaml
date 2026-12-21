@@ -28,7 +28,7 @@ repos:
         require_serial: true
         args: [--sort-keys=contributors]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # frozen: v0.17.7
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # frozen: v0.17.8
     hooks:
       # lint & attempt to correct failures (e.g. pyupgrade)
       - id: ruff-check
@@ -36,7 +36,7 @@ repos:
       # compatible replacement for black
       - id: ruff-format
   - repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
-    rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f # frozen: v2.16.0
+    rev: 1148088ed042353f712bbad97d844d3ccf5b73d9 # frozen: v2.17.0
     hooks:
       - id: pretty-format-toml
         args: [--autofix, --trailing-commas]
