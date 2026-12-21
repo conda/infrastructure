@@ -73,16 +73,21 @@ def test_is_prerelease(version, expected):
 
 
 @pytest.mark.parametrize(
-    "sha, version, expected",
+    "sha, version, tags, expected",
     [
-        (SHA, "0.3.0", None),
-        (SHA, "0.3.0rc1", "dev"),
-        ("b" * 40, "0.3.1.dev2", "dev"),
+        (SHA, "0.3.0", TAGS, None),
+        (SHA, "0.3.0", {"v0.3.0": SHA}, None),
+        (SHA, "0.3.0rc1", TAGS, "dev"),
+        ("b" * 40, "0.3.1.dev2", TAGS, "dev"),
+        # Built before the tag existed: a dev version of a tagged commit.
+        (SHA, "0.2.0.post3+gabc", {"0.2.1": SHA}, "dev"),
+        # A moving tag that isn't a version.
+        (SHA, "0.3.0.post1", {"nightly": SHA}, "dev"),
     ],
 )
-def test_label_for(sha, version, expected):
-    """Tagged commits go to the channel root unless the version is a pre-release."""
-    assert pub.label_for(sha, version, TAGS) == expected
+def test_label_for(sha, version, tags, expected):
+    """Only a release version matching a tag at the commit goes to the channel root."""
+    assert pub.label_for(sha, version, tags) == expected
 
 
 def _tar(members: list[tuple[str, bytes]], mode: str) -> bytes:
@@ -203,10 +208,20 @@ def test_packages_in_artifact_uses_basenames_only(tmp_path):
     paths = pub.packages_in_artifact(artifact, dest)
     assert [p.name for p in paths] == ["evil-1-0.conda", "ok-1-0.tar.bz2"]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["artifact.zip", "out"]
-    assert sorted(p.name for p in dest.iterdir()) == [
-        "evil-1-0.conda",
-        "ok-1-0.tar.bz2",
-    ]
+    assert all(dest in p.parents for p in paths)
+
+
+def test_packages_in_artifact_keeps_same_named_files_apart(tmp_path):
+    """Same-named packages for different platforms are both kept."""
+    artifact = make_zip(
+        tmp_path / "artifact.zip",
+        {"linux-64/foo-1-0.conda": b"linux", "osx-64/foo-1-0.conda": b"osx"},
+    )
+    dest = tmp_path / "out"
+    dest.mkdir()
+    paths = pub.packages_in_artifact(artifact, dest)
+    assert [p.name for p in paths] == ["foo-1-0.conda", "foo-1-0.conda"]
+    assert sorted(p.read_bytes() for p in paths) == [b"linux", b"osx"]
 
 
 @pytest.mark.parametrize(

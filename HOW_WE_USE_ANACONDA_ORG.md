@@ -13,15 +13,16 @@ Actions and uploads them.
 Once a project has [access](#request-access), it builds its packages in a
 workflow that runs on pushes to its default branch, on tag pushes or on
 releases, and uploads them as an artifact named `conda-packages`. That workflow
-needs no secrets and no extra permissions. With
+needs no secrets and no extra permissions. For conda-auth, a `noarch` package
+built with
 [`conda/actions/canary-release`](https://github.com/conda/actions/tree/main/canary-release):
 
 ```yaml
 - name: Build canary package
   uses: conda/actions/canary-release@7f6830b1428a9bd47f0b068892c77eae95207037 # v26.1.0
   with:
-    package-name: ${{ github.event.repository.name }}
-    subdir: ${{ matrix.subdir }}
+    package-name: conda-auth
+    subdir: noarch
     anaconda-org-channel: conda-incubator
     anaconda-org-label: dev
     upload: 'false'
@@ -29,10 +30,16 @@ needs no secrets and no extra permissions. With
 - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
     name: conda-packages
-    path: pkgs/${{ matrix.subdir }}/${{ github.event.repository.name }}-*
+    path: pkgs/noarch/conda-auth-*
     retention-days: 7
     if-no-files-found: error
 ```
+
+A run can have only one artifact named `conda-packages`. A project that builds
+for several platforms uploads each platform under its own artifact name, then
+combines them with
+[`actions/upload-artifact/merge`](https://github.com/actions/upload-artifact/blob/main/merge/README.md),
+`name: conda-packages` and `separate-directories: true`.
 
 The publisher only takes a package when:
 
@@ -50,14 +57,17 @@ fixed in the recipe, only the first build is ever uploaded.
 
 ## Where builds land
 
-| Build                                                 | Destination                 |
-| ----------------------------------------------------- | --------------------------- |
-| Untagged commit on the default branch                 | `conda-incubator/label/dev` |
-| Tagged commit with a release version                  | the channel root            |
-| Tagged commit with a pre-release version (`0.3.0rc1`) | `conda-incubator/label/dev` |
+| Build                                                       | Destination                 |
+| ----------------------------------------------------------- | --------------------------- |
+| Untagged commit on the default branch                       | `conda-incubator/label/dev` |
+| Version equal to a tag on its commit (`0.3.0` or `v0.3.0`)  | the channel root            |
+| The same, with a pre-release version (`0.3.0rc1`)           | `conda-incubator/label/dev` |
+| Any other version, even on a tagged commit                  | `conda-incubator/label/dev` |
 
-The commit decides, not the run: a tagged commit goes to the channel root
-whether the default-branch push, the tag push or the release built it.
+The version and the commit decide, not the run: a build whose version is the
+tag goes to the channel root whether the default-branch push, the tag push or
+the release built it. A build made before the tag existed has a dev version and
+stays on `dev`.
 
 The publisher runs every 15 minutes and looks at artifacts from the last 7 days.
 It never overwrites a file that is already on anaconda.org. Its job summary

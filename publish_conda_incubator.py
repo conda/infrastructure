@@ -59,7 +59,10 @@ def is_prerelease(version: str) -> bool:
 
 def label_for(head_sha: str, version: str, tags: dict[str, str]) -> str | None:
     """Return the label to upload to, or None for the channel root."""
-    if head_sha in tags.values() and not is_prerelease(version):
+    # The version must be the tag: a build made before the tag existed has
+    # a dev version, and a moving tag like "nightly" names no version.
+    released = {tag.removeprefix("v") for tag, sha in tags.items() if sha == head_sha}
+    if version in released and not is_prerelease(version):
         return None
     return "dev"
 
@@ -68,16 +71,18 @@ def packages_in_artifact(zip_path: Path, dest: Path) -> list[Path]:
     """Copy the package files in an artifact zip into dest, by basename only."""
     paths = []
     with zipfile.ZipFile(zip_path) as zf:
-        for member in zf.infolist():
+        for i, member in enumerate(zf.infolist()):
             # The artifact is untrusted: never use its directory parts.
             name = PurePosixPath(member.filename).name
             if member.is_dir() or not name.endswith(EXTENSIONS):
                 continue
-            path = dest / name
+            # One folder per member: builds for different subdirs share names.
+            path = dest / str(i) / name
+            path.parent.mkdir()
             with zf.open(member) as src, path.open("wb") as out:
                 shutil.copyfileobj(src, out)
             paths.append(path)
-    return sorted(paths)
+    return paths
 
 
 def _index_from_tar(tf: tarfile.TarFile) -> dict:
