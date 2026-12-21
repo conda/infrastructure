@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import tarfile
 import zipfile
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 
 import pytest
 
 import publish_conda_incubator as pub
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 SHA = "a" * 40
 TAGS = {"0.3.0": SHA, "0.3.0rc1": SHA}
@@ -46,7 +51,7 @@ def run(**overrides):
     ],
 )
 def test_qualifies(overrides, expected):
-    """Only finished, successful same-repo default-branch, tag and release runs qualify."""
+    """Only successful same-repo default-branch, tag and release runs qualify."""
     assert pub.qualifies(run(**overrides), "main", TAGS) is expected
 
 
@@ -80,15 +85,20 @@ def test_label_for(sha, version, expected):
     assert pub.label_for(sha, version, TAGS) == expected
 
 
-def _info_tar(index: dict, mode: str) -> bytes:
-    """Return a tarball holding info/index.json, written with mode."""
+def _tar(members: list[tuple[str, bytes]], mode: str) -> bytes:
+    """Return a tarball holding the given member names and contents."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode=mode) as tf:
-        data = json.dumps(index).encode()
-        member = tarfile.TarInfo("info/index.json")
-        member.size = len(data)
-        tf.addfile(member, io.BytesIO(data))
+        for name, data in members:
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            tf.addfile(member, io.BytesIO(data))
     return buf.getvalue()
+
+
+def _info_tar(index: dict, mode: str) -> bytes:
+    """Return a tarball holding info/index.json, written with mode."""
+    return _tar([("info/index.json", json.dumps(index).encode())], mode)
 
 
 def make_conda(dest: Path, index: dict) -> Path:
@@ -132,6 +142,51 @@ def test_read_index_rejects_broken_packages(tmp_path):
             pub.read_index(path)
 
 
+OWN = ("info/index.json", json.dumps(INDEX).encode())
+OTHER = ("info/index.json", json.dumps(INDEX | {"name": "conda"}).encode())
+STEM = "conda-auth-0.3.0-py_0"
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+@pytest.mark.parametrize(
+    "filename, zip_members, tar_members",
+    [
+        # A second info tarball; conda-package-streaming picks the one named
+        # after the file.
+        (
+            f"{STEM}.conda",
+            [(f"info-{STEM}.tar.zst", [OWN]), ("info-x.tar.zst", [OTHER])],
+            None,
+        ),
+        # The only info tarball isn't named after the file.
+        (f"{STEM}.conda", [("info-x.tar.zst", [OWN])], None),
+        # The same zip entry twice; readers disagree on which one counts.
+        (
+            f"{STEM}.conda",
+            [(f"info-{STEM}.tar.zst", [OWN]), (f"info-{STEM}.tar.zst", [OTHER])],
+            None,
+        ),
+        # Two index.json entries.
+        (f"{STEM}.tar.bz2", None, [OWN, OTHER]),
+        # The same path spelled differently.
+        (f"{STEM}.tar.bz2", None, [OWN, ("./info/index.json", OTHER[1])]),
+    ],
+)
+def test_read_index_rejects_ambiguous_packages(
+    tmp_path, filename, zip_members, tar_members
+):
+    """Packages where another reader could see different metadata raise ValueError."""
+    path = tmp_path / filename
+    if zip_members is None:
+        path.write_bytes(_tar(tar_members, "w:bz2"))
+    else:
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, members in zip_members:
+                zf.writestr(name, _tar(members, "w:zst"))
+    with pytest.raises(ValueError):
+        pub.read_index(path)
+
+
 def test_packages_in_artifact_uses_basenames_only(tmp_path):
     """Package members land in dest under their basename and nowhere else."""
     artifact = make_zip(
@@ -148,7 +203,10 @@ def test_packages_in_artifact_uses_basenames_only(tmp_path):
     paths = pub.packages_in_artifact(artifact, dest)
     assert [p.name for p in paths] == ["evil-1-0.conda", "ok-1-0.tar.bz2"]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["artifact.zip", "out"]
-    assert sorted(p.name for p in dest.iterdir()) == ["evil-1-0.conda", "ok-1-0.tar.bz2"]
+    assert sorted(p.name for p in dest.iterdir()) == [
+        "evil-1-0.conda",
+        "ok-1-0.tar.bz2",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -163,3 +221,111 @@ def test_packages_in_artifact_uses_basenames_only(tmp_path):
 def test_check_package(tmp_path, repo, index, filename, ok):
     """Only packages named after the repo, with a matching filename, pass."""
     assert (pub.check_package(tmp_path / filename, index, repo) is None) is ok
+
+
+NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
+
+
+def test_artifact_request_keeps_token_off_redirects():
+    """The token goes to api.github.com but not to the redirect target."""
+    req = pub.artifact_request("https://api.github.com/x/zip", "tok")
+    assert req.unredirected_hdrs == {"Authorization": "Bearer tok"}
+    assert "Authorization" not in req.headers
+
+
+def test_recent_artifacts_drops_expired_and_old(monkeypatch):
+    """Expired artifacts and ones older than the window are dropped."""
+
+    def created(days):
+        """Return a GitHub timestamp days before NOW."""
+        return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    artifacts = [
+        {"id": 1, "expired": False, "created_at": created(1)},
+        {"id": 2, "expired": True, "created_at": created(1)},
+        {"id": 3, "expired": False, "created_at": created(8)},
+    ]
+    monkeypatch.setattr(
+        pub, "pages", lambda url, token: iter([{"artifacts": artifacts}])
+    )
+    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1]
+
+
+@pytest.fixture
+def fake_io(monkeypatch, tmp_path):
+    """Replace network and upload calls with fakes, and return their state."""
+    state = {
+        "labels": None,
+        "upload_ok": True,
+        "uploads": [],
+        "summary": tmp_path / "summary.md",
+    }
+    good = make_conda(tmp_path, INDEX)
+    other = make_conda(tmp_path, INDEX | {"name": "conda"})
+    artifact = make_zip(
+        tmp_path / "artifact.zip",
+        {good.name: good.read_bytes(), other.name: other.read_bytes()},
+    )
+    runs = {1: run(), 2: run(event="pull_request")}
+
+    def fake_upload(path, label):
+        """Record the upload and return the configured result."""
+        state["uploads"].append((path.name, label))
+        return state["upload_ok"]
+
+    monkeypatch.setenv("GH_TOKEN", "t")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(state["summary"]))
+    monkeypatch.setattr(
+        pub,
+        "installed_repos",
+        lambda token: [
+            {
+                "name": "conda-auth",
+                "full_name": "conda-incubator/conda-auth",
+                "default_branch": "main",
+            }
+        ],
+    )
+    monkeypatch.setattr(pub, "tag_commits", lambda full_name, token: {})
+    monkeypatch.setattr(
+        pub,
+        "recent_artifacts",
+        lambda full_name, token, now: [
+            {
+                "id": i,
+                "archive_download_url": f"https://x/{i}",
+                "workflow_run": {"id": i},
+            }
+            for i in runs
+        ],
+    )
+    monkeypatch.setattr(pub, "get_run", lambda full_name, run_id, token: runs[run_id])
+    monkeypatch.setattr(
+        pub, "download", lambda url, token, dest: shutil.copy(artifact, dest)
+    )
+    monkeypatch.setattr(pub, "dist_labels", lambda index, filename: state["labels"])
+    monkeypatch.setattr(pub, "upload", fake_upload)
+    return state
+
+
+def test_main_uploads_qualifying_packages(fake_io):
+    """The default-branch package goes to dev; the PR run and wrong name are skipped."""
+    assert pub.main() == 0
+    assert fake_io["uploads"] == [("conda-auth-0.3.0-py_0.conda", "dev")]
+    summary = fake_io["summary"].read_text()
+    assert "uploaded" in summary
+    assert summary.count("skipped") == 2
+
+
+def test_main_skips_files_already_present(fake_io):
+    """Files already on anaconda.org are reported, not uploaded again."""
+    fake_io["labels"] = ["dev"]
+    assert pub.main() == 0
+    assert fake_io["uploads"] == []
+    assert "already present" in fake_io["summary"].read_text()
+
+
+def test_main_fails_when_an_upload_fails(fake_io):
+    """A failed upload makes the run fail."""
+    fake_io["upload_ok"] = False
+    assert pub.main() == 1

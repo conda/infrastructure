@@ -4,22 +4,40 @@
 from __future__ import annotations
 
 import json
+import os
+import posixpath
 import re
 import shutil
+import subprocess
+import sys
 import tarfile
+import tempfile
+import urllib.error
+import urllib.request
 import zipfile
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 CHANNEL = "conda-incubator"
 ARTIFACT = "conda-packages"
 # Artifacts older than this are not looked at again.
 WINDOW = timedelta(days=7)
 EXTENSIONS = (".conda", ".tar.bz2")
+GITHUB_API = "https://api.github.com"
+ANACONDA_API = "https://api.anaconda.org"
+GITHUB_HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+}
 
 
 def qualifies(run: dict, default_branch: str, tags: dict[str, str]) -> bool:
-    """Whether a successful same-repo run built the default branch or a tag at its commit."""
+    """Whether a successful same-repo run built the default branch or a tag."""
     head_repository = run.get("head_repository") or {}
     if run.get("conclusion") != "success":
         return False
@@ -63,14 +81,17 @@ def packages_in_artifact(zip_path: Path, dest: Path) -> list[Path]:
 
 
 def _index_from_tar(tf: tarfile.TarFile) -> dict:
-    """Return info/index.json from a tarball opened in stream mode."""
-    for member in tf:
-        if member.name == "info/index.json":
-            index = json.load(tf.extractfile(member))
-            if isinstance(index, dict):
-                return index
-            break
-    raise ValueError("no usable info/index.json")
+    """Return the one info/index.json in a tarball opened in stream mode."""
+    # Read every entry: a second index.json, under any spelling of the path,
+    # could be the one anaconda-client publishes from.
+    found = [
+        json.load(tf.extractfile(member))
+        for member in tf
+        if posixpath.normpath(member.name).lstrip("/") == "info/index.json"
+    ]
+    if len(found) != 1 or not isinstance(found[0], dict):
+        raise ValueError(f"expected one info/index.json, found {len(found)}")
+    return found[0]
 
 
 def read_index(path: Path) -> dict:
@@ -78,18 +99,25 @@ def read_index(path: Path) -> dict:
     try:
         if path.name.endswith(".conda"):
             with zipfile.ZipFile(path) as zf:
-                info = next(
-                    name
-                    for name in zf.namelist()
-                    if name.startswith("info-") and name.endswith(".tar.zst")
-                )
-                with zf.open(info) as raw, tarfile.open(fileobj=raw, mode="r|zst") as tf:
+                names = zf.namelist()
+                if len(names) != len(set(names)):
+                    raise ValueError("duplicate zip entries")
+                # conda-package-streaming reads info-<filename stem>.tar.zst;
+                # accept that one and nothing else.
+                info = f"info-{path.name.removesuffix('.conda')}.tar.zst"
+                if [name for name in names if name.startswith("info-")] != [info]:
+                    raise ValueError(f"expected exactly one info tarball, {info}")
+                with zf.open(info) as raw, tarfile.open(
+                    fileobj=raw, mode="r|zst"
+                ) as tf:
                     return _index_from_tar(tf)
         with tarfile.open(path, mode="r|bz2") as tf:
             return _index_from_tar(tf)
     except Exception as exc:
         # One bad file must not stop the run; the caller skips it.
-        raise ValueError(f"can't read info/index.json from {path.name}: {exc!r}") from exc
+        raise ValueError(
+            f"can't read info/index.json from {path.name}: {exc!r}"
+        ) from exc
 
 
 def check_package(path: Path, index: dict, repo_name: str) -> str | None:
@@ -103,3 +131,186 @@ def check_package(path: Path, index: dict, repo_name: str) -> str | None:
     if path.name != expected:
         return f"filename doesn't match index.json, expected {expected}"
     return None
+
+
+def artifact_request(url: str, token: str) -> urllib.request.Request:
+    """Return a GitHub API request whose token isn't passed on to redirects."""
+    req = urllib.request.Request(url, headers=GITHUB_HEADERS)
+    # Artifact downloads redirect to blob storage, which rejects the token.
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
+    return req
+
+
+def pages(url: str, token: str) -> Iterator[Any]:
+    """Yield each JSON page of a GitHub API response, following rel="next"."""
+    while url:
+        with urllib.request.urlopen(artifact_request(url, token), timeout=60) as resp:
+            data = json.load(resp)
+            link = resp.headers.get("Link", "")
+        yield data
+        match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+        url = match.group(1) if match else ""
+
+
+def installed_repos(token: str) -> list[dict]:
+    """Return the repos the app is installed on, without archived ones."""
+    url = f"{GITHUB_API}/installation/repositories?per_page=100"
+    return [
+        repo
+        for page in pages(url, token)
+        for repo in page["repositories"]
+        if not repo["archived"]
+    ]
+
+
+def tag_commits(full_name: str, token: str) -> dict[str, str]:
+    """Map each of a repo's tags to the commit it points at."""
+    url = f"{GITHUB_API}/repos/{full_name}/tags?per_page=100"
+    return {
+        tag["name"]: tag["commit"]["sha"] for page in pages(url, token) for tag in page
+    }
+
+
+def recent_artifacts(full_name: str, token: str, now: datetime) -> list[dict]:
+    """Return a repo's unexpired conda-packages artifacts from within WINDOW."""
+    url = (
+        f"{GITHUB_API}/repos/{full_name}/actions/artifacts?name={ARTIFACT}&per_page=100"
+    )
+    return [
+        artifact
+        for page in pages(url, token)
+        for artifact in page["artifacts"]
+        if not artifact["expired"]
+        and now - datetime.fromisoformat(artifact["created_at"]) <= WINDOW
+    ]
+
+
+def get_run(full_name: str, run_id: int, token: str) -> dict:
+    """Return a workflow run."""
+    return next(pages(f"{GITHUB_API}/repos/{full_name}/actions/runs/{run_id}", token))
+
+
+def download(url: str, token: str, dest: Path) -> None:
+    """Download an artifact zip to dest."""
+    request = artifact_request(url, token)
+    with urllib.request.urlopen(request, timeout=300) as resp, dest.open("wb") as out:
+        shutil.copyfileobj(resp, out)
+
+
+def dist_labels(index: dict, filename: str) -> list[str] | None:
+    """Return the labels of a file already on the channel, or None if it isn't there."""
+    url = "/".join(
+        (
+            ANACONDA_API,
+            "dist",
+            CHANNEL,
+            quote(str(index.get("name")), safe=""),
+            quote(str(index.get("version")), safe=""),
+            quote(str(index.get("subdir")), safe=""),
+            quote(filename, safe=""),
+        )
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp:
+            return json.load(resp).get("labels") or []
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def upload(path: Path, label: str | None) -> bool:
+    """Upload one file with anaconda-client; the token comes from ANACONDA_API_TOKEN."""
+    args = ["anaconda", "upload", "--user", CHANNEL, "--skip-existing", "--no-progress"]
+    if label:
+        args += ["--label", label]
+    return subprocess.run([*args, str(path)], check=False).returncode == 0
+
+
+def _publish_file(
+    repo: dict, run: dict, path: Path, tags: dict[str, str], rows: list
+) -> bool:
+    """Check and upload one package file; return False if its upload failed."""
+    try:
+        index = read_index(path)
+    except ValueError as exc:
+        rows.append((repo["name"], path.name, "-", f"skipped: {exc}"))
+        return True
+    reason = check_package(path, index, repo["name"])
+    if reason:
+        rows.append((repo["name"], path.name, "-", f"skipped: {reason}"))
+        return True
+    label = label_for(run["head_sha"], str(index.get("version")), tags)
+    where = label or "channel root"
+    labels = dist_labels(index, path.name)
+    if labels is not None:
+        present = ", ".join(labels) or "none"
+        rows.append(
+            (repo["name"], path.name, where, f"already present (labels: {present})")
+        )
+        return True
+    ok = upload(path, label)
+    rows.append((repo["name"], path.name, where, "uploaded" if ok else "upload failed"))
+    return ok
+
+
+def _publish_repo(repo: dict, token: str, now: datetime, rows: list) -> bool:
+    """Publish one repo's qualifying artifacts; return False if any upload failed."""
+    ok = True
+    tags = tag_commits(repo["full_name"], token)
+    for artifact in recent_artifacts(repo["full_name"], token, now):
+        run = get_run(repo["full_name"], artifact["workflow_run"]["id"], token)
+        if not qualifies(run, repo["default_branch"], tags):
+            event, branch = run.get("event"), run.get("head_branch")
+            why = f"{event} run on {branch}, {run.get('conclusion')}"
+            rows.append(
+                (repo["name"], f"artifact {artifact['id']}", "-", f"skipped: {why}")
+            )
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = Path(tmp, "artifact.zip")
+            download(artifact["archive_download_url"], token, zip_path)
+            dest = Path(tmp, "packages")
+            dest.mkdir()
+            for path in packages_in_artifact(zip_path, dest):
+                ok &= _publish_file(repo, run, path, tags, rows)
+    return ok
+
+
+def _write_summary(rows: list) -> None:
+    """Print the results table and add it to the job summary."""
+    lines = ["## conda-incubator publisher", ""]
+    if rows:
+        lines += ["| Repo | File | Label | Result |", "| --- | --- | --- | --- |"]
+        lines += [
+            "| " + " | ".join(str(cell).replace("|", "\\|") for cell in row) + " |"
+            for row in rows
+        ]
+    else:
+        lines.append("Nothing to publish.")
+    text = "\n".join(lines) + "\n"
+    print(text)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as out:
+            out.write(text)
+
+
+def main() -> int:
+    """Publish qualifying packages from every repo the app is installed on."""
+    token = os.environ["GH_TOKEN"]
+    now = datetime.now(timezone.utc)
+    rows: list[tuple[str, str, str, str]] = []
+    ok = True
+    for repo in installed_repos(token):
+        try:
+            ok &= _publish_repo(repo, token, now, rows)
+        except Exception as exc:
+            # One repo's API error shouldn't hold up the others.
+            rows.append((repo["name"], "-", "-", f"error: {exc!r}"))
+            ok = False
+    _write_summary(rows)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
