@@ -1,0 +1,49 @@
+name: Publish conda-incubator
+
+on:
+  workflow_dispatch:
+
+  # every 15 minutes, off the hour
+  # https://crontab.guru/#7-59/15_*_*_*_*
+  schedule:
+    - cron: 7-59/15 * * * *
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Upload conda-incubator packages to anaconda.org
+    if: '!github.event.repository.fork'
+    runs-on: ubuntu-slim
+    environment: publish-conda-incubator
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install anaconda-client
+        run: pip install anaconda-client==1.15.0
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.PUBLISHER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
+          owner: conda-incubator # zizmor: ignore[github-app] the installation's repository list is the publishing allowlist
+          permission-actions: read
+
+      - name: Publish packages
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_ORG_CONDA_INCUBATOR_TOKEN }}
+        run: python publish_conda_incubator.py
