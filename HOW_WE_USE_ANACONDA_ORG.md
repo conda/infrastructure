@@ -73,12 +73,10 @@ A `noarch` package needs only one runner, with `subdir: noarch`.
 The publisher only takes a package when:
 
 - a successful default-branch, tag or release run in the project's own
-  repository built it;
+  repository built it, and
 - it is named after the repository (`my-package` for
   `conda-incubator/my-package`), and its filename matches its
-  `info/index.json`;
-- it is a `.conda` or `.tar.bz2` file with exactly one set of package
-  metadata.
+  `info/index.json`.
 
 The package version must come from git, for example `GIT_DESCRIBE_TAG_PEP440`
 in the recipe, so that every commit builds a different filename. With a version

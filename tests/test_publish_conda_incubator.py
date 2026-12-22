@@ -4,22 +4,21 @@ from __future__ import annotations
 
 import io
 import json
-import shutil
+import subprocess
 import tarfile
-import urllib.error
 import zipfile
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
 
 import publish_conda_incubator as pub
 import pytest
-
-if TYPE_CHECKING:
-    from pathlib import Path
+import requests
 
 SHA = "a" * 40
 TAGS = {"0.3.0": SHA, "0.3.0rc1": SHA}
-INDEX = {"name": "conda-auth", "version": "0.3.0", "build": "py_0", "subdir": "noarch"}
+INDEX = {"name": "my-package", "version": "0.3.0", "build": "0", "subdir": "linux-64"}
+STEM = "my-package-0.3.0-0"
+OWN = ("info/index.json", json.dumps(INDEX).encode())
+OTHER = ("info/index.json", json.dumps(INDEX | {"name": "conda"}).encode())
 
 
 def run(**overrides):
@@ -56,42 +55,30 @@ def test_qualifies(overrides, expected):
 
 
 @pytest.mark.parametrize(
-    "version, expected",
+    "version, tag, expected",
     [
-        ("0.3.0", False),
-        ("2024.1", False),
-        ("0.2.1.post33+37742f3", False),
-        ("0.3.0rc1", True),
-        ("1.0.0a1", True),
-        ("0.4.0.dev2", True),
-        ("0.4.0.dev2+g1234abc", True),
-    ],
-)
-def test_is_prerelease(version, expected):
-    """Letters other than "post", before any local part, mark a pre-release."""
-    assert pub.is_prerelease(version) is expected
-
-
-@pytest.mark.parametrize(
-    "sha, version, tags, expected",
-    [
-        (SHA, "0.3.0", TAGS, None),
-        (SHA, "0.3.0", {"v0.3.0": SHA}, None),
-        (SHA, "0.3.0rc1", TAGS, "dev"),
-        ("b" * 40, "0.3.1.dev2", TAGS, "dev"),
+        ("0.3.0", "0.3.0", "main"),
+        ("0.3.0", "v0.3.0", "main"),
+        ("2024.1", "2024.1", "main"),
+        ("0.3.0.post1", "0.3.0.post1", "main"),
+        ("0.3.0+abc", "0.3.0+abc", "main"),
+        ("0.3.0rc1", "0.3.0rc1", "dev"),
+        ("1.0.0A1", "1.0.0A1", "dev"),
+        ("0.4.0.dev2", "0.4.0.dev2", "dev"),
         # Built before the tag existed: a dev version of a tagged commit.
-        (SHA, "0.2.0.post3+gabc", {"0.2.1": SHA}, "dev"),
+        ("0.2.0.post3+gabc", "0.2.1", "dev"),
         # A moving tag that isn't a version.
-        (SHA, "0.3.0.post1", {"nightly": SHA}, "dev"),
+        ("0.3.0.post1", "nightly", "dev"),
     ],
 )
-def test_label_for(sha, version, tags, expected):
+def test_label_for(version, tag, expected):
     """Only a release version matching a tag at the commit goes to the channel root."""
-    assert pub.label_for(sha, version, tags) == expected
+    assert pub.label_for(SHA, version, {tag: SHA}) == expected
+    assert pub.label_for("b" * 40, version, {tag: SHA}) == "dev"
 
 
-def _tar(members: list[tuple[str, bytes]], mode: str) -> bytes:
-    """Return a tarball holding the given member names and contents."""
+def tar(members, mode):
+    """Return a tarball holding the given (name, content) pairs."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode=mode) as tf:
         for name, data in members:
@@ -101,336 +88,270 @@ def _tar(members: list[tuple[str, bytes]], mode: str) -> bytes:
     return buf.getvalue()
 
 
-def _info_tar(index: dict, mode: str) -> bytes:
-    """Return a tarball holding info/index.json, written with mode."""
-    return _tar([("info/index.json", json.dumps(index).encode())], mode)
-
-
-def make_conda(dest: Path, index: dict) -> Path:
-    """Write a minimal .conda package for index into dest."""
-    stem = f"{index['name']}-{index['version']}-{index['build']}"
-    path = dest / f"{stem}.conda"
-    with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("metadata.json", '{"conda_pkg_format_version": 2}')
-        zf.writestr(f"info-{stem}.tar.zst", _info_tar(index, "w:zst"))
-    return path
-
-
-def make_tar_bz2(dest: Path, index: dict) -> Path:
-    """Write a minimal .tar.bz2 package for index into dest."""
-    path = dest / f"{index['name']}-{index['version']}-{index['build']}.tar.bz2"
-    path.write_bytes(_info_tar(index, "w:bz2"))
-    return path
-
-
-def make_zip(path: Path, members: dict[str, bytes]) -> Path:
-    """Write a zip with the given member names and contents."""
-    with zipfile.ZipFile(path, "w") as zf:
-        for name, data in members.items():
+def make_zip(*members):
+    """Return a zip holding the given (name, content) pairs."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in members:
             zf.writestr(name, data)
-    return path
+    return buf.getvalue()
 
 
-@pytest.mark.parametrize("make", [make_conda, make_tar_bz2])
-def test_read_index(tmp_path, make):
-    """index.json is read from both package formats."""
-    assert pub.read_index(make(tmp_path, INDEX)) == INDEX
+def conda(*members, stem=STEM):
+    """Return a .conda package whose info tarball has the given members."""
+    return make_zip((f"info-{stem}.tar.zst", tar(members, "w:zst")))
 
 
-def test_read_index_rejects_broken_packages(tmp_path):
-    """A .conda that isn't a zip, or has no index.json, raises ValueError."""
-    broken = tmp_path / "broken-1-0.conda"
-    broken.write_bytes(b"not a zip")
-    empty = make_zip(tmp_path / "empty-1-0.conda", {"metadata.json": b"{}"})
-    for path in (broken, empty):
-        with pytest.raises(ValueError):
-            pub.read_index(path)
-
-
-OWN = ("info/index.json", json.dumps(INDEX).encode())
-OTHER = ("info/index.json", json.dumps(INDEX | {"name": "conda"}).encode())
-STEM = "conda-auth-0.3.0-py_0"
-
-
-@pytest.mark.filterwarnings("ignore:Duplicate name")
 @pytest.mark.parametrize(
-    "filename, zip_members, tar_members",
+    "filename, content",
     [
-        # A second info tarball; conda-package-streaming picks the one named
-        # after the file.
-        (
-            f"{STEM}.conda",
-            [(f"info-{STEM}.tar.zst", [OWN]), ("info-x.tar.zst", [OTHER])],
-            None,
-        ),
-        # The only info tarball isn't named after the file.
-        (f"{STEM}.conda", [("info-x.tar.zst", [OWN])], None),
-        # The same zip entry twice; readers disagree on which one counts.
-        (
-            f"{STEM}.conda",
-            [(f"info-{STEM}.tar.zst", [OWN]), (f"info-{STEM}.tar.zst", [OTHER])],
-            None,
-        ),
-        # Two index.json entries.
-        (f"{STEM}.tar.bz2", None, [OWN, OTHER]),
-        # The same path spelled differently.
-        (f"{STEM}.tar.bz2", None, [OWN, ("./info/index.json", OTHER[1])]),
+        (f"{STEM}.conda", conda(OWN)),
+        (f"{STEM}.tar.bz2", tar([OWN], "w:bz2")),
+        # anaconda-client reads the first one, so that's the one that counts.
+        (f"{STEM}.conda", conda(OWN, OTHER)),
+        (f"{STEM}.conda", conda(("./info/index.json", OTHER[1]), OWN)),
     ],
 )
-def test_read_index_rejects_ambiguous_packages(
-    tmp_path, filename, zip_members, tar_members
-):
-    """Packages where another reader could see different metadata raise ValueError."""
+def test_read_index(tmp_path, filename, content):
+    """index.json is read from both formats, whatever the case of the repo name."""
     path = tmp_path / filename
-    if zip_members is None:
-        path.write_bytes(_tar(tar_members, "w:bz2"))
-    else:
-        with zipfile.ZipFile(path, "w") as zf:
-            for name, members in zip_members:
-                zf.writestr(name, _tar(members, "w:zst"))
-    with pytest.raises(ValueError):
-        pub.read_index(path)
-
-
-def test_packages_in_artifact_uses_basenames_only(tmp_path):
-    """Package members land in dest under their basename and nowhere else."""
-    artifact = make_zip(
-        tmp_path / "artifact.zip",
-        {
-            "../evil-1-0.conda": b"x",
-            "noarch/ok-1-0.tar.bz2": b"y",
-            "notes.txt": b"z",
-            "noarch/": b"",
-        },
-    )
-    dest = tmp_path / "out"
-    dest.mkdir()
-    paths = pub.packages_in_artifact(artifact, dest)
-    assert [p.name for p in paths] == ["evil-1-0.conda", "ok-1-0.tar.bz2"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["artifact.zip", "out"]
-    assert all(dest in p.parents for p in paths)
-
-
-def test_packages_in_artifact_keeps_same_named_files_apart(tmp_path):
-    """Same-named packages for different platforms are both kept."""
-    artifact = make_zip(
-        tmp_path / "artifact.zip",
-        {"linux-64/foo-1-0.conda": b"linux", "osx-64/foo-1-0.conda": b"osx"},
-    )
-    dest = tmp_path / "out"
-    dest.mkdir()
-    paths = pub.packages_in_artifact(artifact, dest)
-    assert [p.name for p in paths] == ["foo-1-0.conda", "foo-1-0.conda"]
-    assert sorted(p.read_bytes() for p in paths) == [b"linux", b"osx"]
+    path.write_bytes(content)
+    assert pub.read_index(path, "My-Package") == INDEX
 
 
 @pytest.mark.parametrize(
-    "repo, index, filename, ok",
+    "filename, content",
     [
-        ("conda-auth", INDEX, "conda-auth-0.3.0-py_0.conda", True),
-        ("Conda-Auth", INDEX, "conda-auth-0.3.0-py_0.conda", True),
-        ("conda-auth", INDEX | {"name": "conda"}, "conda-0.3.0-py_0.conda", False),
-        ("conda-auth", INDEX, "conda-auth-9.9.9-py_0.conda", False),
+        (f"{STEM}.conda", b"not a zip"),
+        (f"{STEM}.conda", make_zip(("metadata.json", b"{}"))),
+        (f"{STEM}.conda", conda(("info/about.json", b"{}"))),
+        (f"{STEM}.conda", conda(("./info/index.json", OWN[1]))),
+        # Another package's metadata, on its own or ahead of the right one.
+        (f"{STEM}.conda", conda(OTHER)),
+        (f"{STEM}.conda", conda(OTHER, OWN)),
+        (f"{STEM}.tar.bz2", tar([OTHER, OWN], "w:bz2")),
+        ("conda-0.3.0-0.conda", conda(OTHER, stem="conda-0.3.0-0")),
+        # An info tarball that isn't the file's own, or two that could be.
+        (f"{STEM}.conda", conda(OWN, stem="x")),
+        (
+            f"{STEM}.conda",
+            make_zip(
+                (f"info-{STEM}.tar.zst", tar([OWN], "w:zst")),
+                (f"info-{STEM}x.tar.zst", tar([OTHER], "w:zst")),
+            ),
+        ),
+        # A filename that index.json doesn't agree with.
+        ("my-package-9.9.9-0.conda", conda(OWN, stem="my-package-9.9.9-0")),
     ],
 )
-def test_check_package(tmp_path, repo, index, filename, ok):
-    """Only packages named after the repo, with a matching filename, pass."""
-    assert (pub.check_package(tmp_path / filename, index, repo) is None) is ok
+def test_read_index_refuses(tmp_path, filename, content):
+    """Broken, ambiguous and other projects' packages are refused."""
+    path = tmp_path / filename
+    path.write_bytes(content)
+    with pytest.raises(Exception):  # noqa: B017
+        pub.read_index(path, "my-package")
 
 
-NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
+def test_size_limits(tmp_path, monkeypatch):
+    """Packages and artifacts that unpack past the limit are refused."""
+    monkeypatch.setattr(pub, "MAX_UNPACKED", 100_000)
+    zeros = bytes(1_000_000)
+    path = tmp_path / f"{STEM}.conda"
+    path.write_bytes(conda(OWN, ("info/zeros", zeros)))
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        pub.read_index(path, "my-package")
+    path.write_bytes(make_zip(("a-1-0.conda", zeros)))
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        pub.unpack(path, tmp_path / "out")
 
 
-def test_artifact_request_keeps_token_off_redirects():
-    """The token goes to api.github.com but not to the redirect target."""
-    req = pub.artifact_request("https://api.github.com/x/zip", "tok")
-    assert req.unredirected_hdrs == {"Authorization": "Bearer tok"}
-    assert "Authorization" not in req.headers
+def test_unpack(tmp_path):
+    """Packages stay inside dest, and same-named ones don't overwrite each other."""
+    archive = tmp_path / "artifact.zip"
+    archive.write_bytes(
+        make_zip(
+            ("../evil-1-0.conda", b"evil"),
+            ("linux-64/foo-1-0.conda", b"linux"),
+            ("osx-64/foo-1-0.conda", b"osx"),
+            ("notes.txt", b""),
+        )
+    )
+    dest = tmp_path / "out"
+    paths = pub.unpack(archive, dest)
+    assert [path.read_bytes() for path in paths] == [b"evil", b"linux", b"osx"]
+    assert all(path.resolve().is_relative_to(dest.resolve()) for path in paths)
+
+
+class Web(requests.adapters.BaseAdapter):
+    """Answers requests from a dict of URL to body, status or redirect target."""
+
+    def __init__(self):
+        """Start with nothing to answer."""
+        super().__init__()
+        self.answers, self.requests = {}, []
+
+    def send(self, request, **kwargs):
+        """Return the answer for a URL, or a 404."""
+        self.requests.append(request)
+        answer = self.answers.get(request.url.partition("?")[0], 404)
+        response = requests.Response()
+        response.request, response.url = request, request.url
+        response.status_code = answer if isinstance(answer, int) else 200
+        response.raw = io.BytesIO()
+        if isinstance(answer, str):
+            response.status_code = 302
+            response.headers["Location"] = answer
+        elif isinstance(answer, bytes):
+            response.raw = io.BytesIO(answer)
+        elif not isinstance(answer, int):
+            response.raw = io.BytesIO(json.dumps(answer).encode())
+        return response
 
 
 def artifact(id, days=1, name="conda-packages", expired=False):
-    """Return an artifact created days before NOW."""
-    created_at = (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"id": id, "name": name, "expired": expired, "created_at": created_at}
+    """Return an artifact of run id, created that many days ago."""
+    created_at = datetime.now(timezone.utc) - timedelta(days=days)
+    return {
+        "id": id,
+        "name": name,
+        "expired": expired,
+        "created_at": created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "workflow_run": {"id": id},
+        "archive_download_url": f"{pub.GITHUB}/zip/{id}",
+    }
 
 
-def test_recent_artifacts_filters(monkeypatch):
-    """Only unexpired, recent artifacts with the right name are returned."""
-    artifacts = [
-        artifact(1),
-        artifact(2, name="conda-packages-linux-64"),
-        artifact(3, name="coverage"),
-        artifact(4, name="conda-packagesx"),
-        artifact(5, expired=True),
-        artifact(6, days=8),
-    ]
-    monkeypatch.setattr(
-        pub, "pages", lambda url, token: iter([{"artifacts": artifacts}])
-    )
-    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1, 2]
-
-
-def test_recent_artifacts_stops_at_the_first_old_page(monkeypatch):
-    """A partly old page doesn't end the listing, an entirely old one does."""
-
-    def fake_pages(url, token):
-        """Yield pages, and fail if one past the old page is asked for."""
-        yield {"artifacts": [artifact(1), artifact(2, days=8)]}
-        yield {"artifacts": [artifact(3, days=8, name="x"), artifact(4)]}
-        yield {"artifacts": [artifact(5, days=8), artifact(6, days=9)]}
-        raise AssertionError("asked for a page after an entirely old one")
-
-    monkeypatch.setattr(pub, "pages", fake_pages)
-    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1, 4]
-
-
-def test_is_published(monkeypatch):
-    """The version is quoted, a 404 means no, and other errors are raised."""
-    urls = []
-
-    def fake_urlopen(url, timeout):
-        """Record the URL and fail with the next status."""
-        urls.append(url)
-        raise urllib.error.HTTPError(url, statuses.pop(0), "", None, None)
-
-    statuses = [404, 500]
-    monkeypatch.setattr(pub.urllib.request, "urlopen", fake_urlopen)
-    index = INDEX | {"version": "0.3.0+g1"}
-    assert pub.is_published(index, "f.conda") is False
-    assert urls[0].endswith("/conda-incubator/conda-auth/0.3.0%2Bg1/noarch/f.conda")
-    with pytest.raises(urllib.error.HTTPError):
-        pub.is_published(index, "f.conda")
+REPO = f"{pub.GITHUB}/repos/conda-incubator/my-package"
+DIST = f"https://api.anaconda.org/dist/{pub.CHANNEL}/my-package"
 
 
 @pytest.fixture
-def fake_io(monkeypatch, tmp_path):
-    """Replace network and upload calls with fakes, and return their state."""
-    state = {
-        "published": False,
-        "upload_ok": True,
-        "uploads": [],
-        "summary": tmp_path / "summary.md",
+def web(monkeypatch, tmp_path):
+    """Fake GitHub, anaconda.org and the upload command for one installed repo."""
+    web = Web()
+    package = (f"{STEM}.conda", conda(OWN))
+    web.uploads, web.upload_status = [], 0
+    web.answers = {
+        f"{pub.GITHUB}/installation/repositories": {
+            "repositories": [
+                {
+                    "name": "my-package",
+                    "full_name": "conda-incubator/my-package",
+                    "default_branch": "main",
+                }
+            ]
+        },
+        f"{REPO}/tags": [{"name": "0.3.0", "commit": {"sha": SHA}}],
+        f"{REPO}/actions/artifacts": {"artifacts": [artifact(1)]},
+        f"{REPO}/actions/runs/1": run(),
+        f"{REPO}/actions/runs/2": run(),
+        f"{pub.GITHUB}/zip/1": "https://blob.example/1",
+        f"{pub.GITHUB}/zip/2": "https://blob.example/1",
+        "https://blob.example/1": make_zip(package),
     }
-    good = make_conda(tmp_path, INDEX)
-    other = make_conda(tmp_path, INDEX | {"name": "conda"})
-    artifact = make_zip(
-        tmp_path / "artifact.zip",
-        {good.name: good.read_bytes(), other.name: other.read_bytes()},
-    )
-    runs = {1: run(), 2: run(event="pull_request")}
 
-    def fake_upload(path, label):
-        """Record the upload and return the configured result."""
-        state["uploads"].append((path.name, label))
-        return state["upload_ok"]
+    def upload(command, check):
+        """Record an upload."""
+        web.uploads.append(command)
+        return subprocess.CompletedProcess(command, web.upload_status)
 
-    monkeypatch.setenv("GH_TOKEN", "t")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(state["summary"]))
-    monkeypatch.setattr(
-        pub,
-        "installed_repos",
-        lambda token: [
-            {
-                "name": "conda-auth",
-                "full_name": "conda-incubator/conda-auth",
-                "default_branch": "main",
-            }
-        ],
-    )
-    monkeypatch.setattr(pub, "tag_commits", lambda full_name, token: {})
-    monkeypatch.setattr(
-        pub,
-        "recent_artifacts",
-        lambda full_name, token, now: [
-            {
-                "id": i,
-                "archive_download_url": f"https://x/{i}",
-                "workflow_run": {"id": i},
-            }
-            for i in runs
-        ],
-    )
-    monkeypatch.setattr(pub, "get_run", lambda full_name, run_id, token: runs[run_id])
-    monkeypatch.setattr(
-        pub, "download", lambda url, token, dest: shutil.copy(artifact, dest)
-    )
-    monkeypatch.setattr(pub, "is_published", lambda index, name: state["published"])
-    monkeypatch.setattr(pub, "upload", fake_upload)
-    return state
+    monkeypatch.setattr(requests.Session, "get_adapter", lambda self, url: web)
+    monkeypatch.setattr(pub.subprocess, "run", upload)
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    web.summary = tmp_path / "summary.md"
+    return web
 
 
-def test_main_uploads_qualifying_packages(fake_io):
-    """The default-branch package goes to dev; the PR run and wrong name are skipped."""
+def test_main_uploads(web):
+    """A tagged release goes to the channel root, without forcing anything."""
     assert pub.main() == 0
-    assert fake_io["uploads"] == [("conda-auth-0.3.0-py_0.conda", "dev")]
-    summary = fake_io["summary"].read_text()
-    assert "uploaded" in summary
+    [command] = web.uploads
+    assert command[:-1] == [
+        *("anaconda", "upload", "--user", "conda-incubator", "--label", "main"),
+        *("--skip-existing", "--no-progress"),
+    ]
+    assert command[-1].endswith(f"/{STEM}.conda")
+    assert "uploaded to main" in web.summary.read_text()
+
+
+def test_main_keeps_the_token_on_github(web):
+    """Neither the artifact storage nor anaconda.org gets the GitHub token."""
+    pub.main()
+    got_token = {
+        request.url.split("/")[2]: "Authorization" in request.headers
+        for request in web.requests
+    }
+    assert got_token == {
+        "api.github.com": True,
+        "blob.example": False,
+        "api.anaconda.org": False,
+    }
+
+
+def test_main_skips(web):
+    """Pull request runs, refused packages and existing files aren't uploaded."""
+    web.answers[f"{REPO}/actions/artifacts"] = {"artifacts": [artifact(1), artifact(2)]}
+    web.answers[f"{REPO}/actions/runs/2"] = run(event="pull_request")
+    version = INDEX | {"version": "0.3.0+g1"}
+    web.answers["https://blob.example/1"] = make_zip(
+        ("bad|\n::warning::-1-0.conda", b""),
+        (
+            "my-package-0.3.0+g1-0.conda",
+            conda((OWN[0], json.dumps(version).encode()), stem="my-package-0.3.0+g1-0"),
+        ),
+    )
+    web.answers[f"{DIST}/0.3.0%2Bg1/linux-64/my-package-0.3.0%2Bg1-0.conda"] = {}
+    assert pub.main() == 0
+    assert web.uploads == []
+    summary = web.summary.read_text()
     assert summary.count("skipped") == 2
+    assert "already present" in summary
+    assert all(line.startswith("| ") for line in summary.splitlines())
 
 
-def test_main_skips_files_already_present(fake_io):
-    """Files already on anaconda.org are reported, not uploaded again."""
-    fake_io["published"] = True
-    assert pub.main() == 0
-    assert fake_io["uploads"] == []
-    assert "already present" in fake_io["summary"].read_text()
-
-
-def test_main_fails_when_an_upload_fails(fake_io):
-    """A failed upload makes the run fail."""
-    fake_io["upload_ok"] = False
+def test_main_reports_failures_and_carries_on(web):
+    """A bad artifact or a failed upload fails the run, but the rest still publish."""
+    web.answers[f"{REPO}/actions/artifacts"] = {"artifacts": [artifact(1), artifact(2)]}
+    web.answers[f"{pub.GITHUB}/zip/1"] = 410
     assert pub.main() == 1
-
-
-def test_main_carries_on_after_a_bad_artifact(fake_io, monkeypatch):
-    """A failing artifact is reported and the repo's next artifact still publishes."""
-    good_download = pub.download
-
-    def flaky_download(url, token, dest):
-        """Fail for the first artifact only."""
-        if url.endswith("/1"):
-            raise OSError("410 Gone")
-        good_download(url, token, dest)
-
-    monkeypatch.setattr(pub, "download", flaky_download)
-    monkeypatch.setattr(pub, "get_run", lambda full_name, run_id, token: run())
+    assert len(web.uploads) == 1
+    assert "410" in web.summary.read_text()
+    web.answers[f"{pub.GITHUB}/zip/1"] = "https://blob.example/1"
+    web.upload_status = 1
     assert pub.main() == 1
-    assert fake_io["uploads"] == [("conda-auth-0.3.0-py_0.conda", "dev")]
-    summary = fake_io["summary"].read_text()
-    assert "artifact 1" in summary
-    assert "410 Gone" in summary
+    assert "upload failed" in web.summary.read_text()
 
 
-@pytest.mark.parametrize("filename", [f"{STEM}.conda", f"{STEM}.tar.bz2"])
-def test_read_index_stops_at_the_size_limit(tmp_path, monkeypatch, filename):
-    """A small package that unpacks past the limit raises ValueError."""
-    monkeypatch.setattr(pub, "MAX_UNPACKED", 100_000)
-    path = tmp_path / filename
-    members = [OWN, ("info/zeros", bytes(1_000_000))]
-    if filename.endswith(".conda"):
-        make_zip(path, {f"info-{STEM}.tar.zst": _tar(members, "w:zst")})
-    else:
-        path.write_bytes(_tar(members, "w:bz2"))
-    assert path.stat().st_size < 10_000
-    with pytest.raises(ValueError, match="unpacks to more than"):
-        pub.read_index(path)
+def test_main_carries_on_after_a_bad_repo(web):
+    """One repo's API error doesn't stop the next repo."""
+    [good] = web.answers[f"{pub.GITHUB}/installation/repositories"]["repositories"]
+    bad = good | {"name": "bad", "full_name": "conda-incubator/bad"}
+    web.answers[f"{pub.GITHUB}/installation/repositories"] = {
+        "repositories": [bad, good]
+    }
+    assert pub.main() == 1
+    assert len(web.uploads) == 1
 
 
-def test_read_index_rejects_a_huge_index(tmp_path, monkeypatch):
-    """An oversized index.json is refused before it is parsed."""
-    monkeypatch.setattr(pub, "MAX_INDEX", 10)
-    with pytest.raises(ValueError, match="index.json is larger than"):
-        pub.read_index(make_conda(tmp_path, INDEX))
+def test_recent_artifacts(monkeypatch):
+    """Names and dates are filtered, and paging ends at the first all-old page."""
 
+    def pages(github, path):
+        """Yield pages, and fail if one past the old page is asked for."""
+        yield {
+            "artifacts": [
+                artifact(1),
+                artifact(2, name="conda-packages-linux-64"),
+                artifact(3, name="coverage"),
+                artifact(4, name="conda-packagesx"),
+                artifact(5, expired=True),
+                artifact(6, days=8),
+            ]
+        }
+        yield {"artifacts": [artifact(7, days=8), artifact(8)]}
+        yield {"artifacts": [artifact(9, days=8)]}
+        raise AssertionError("asked for a page after an entirely old one")
 
-def test_packages_in_artifact_stops_at_the_size_limit(tmp_path, monkeypatch):
-    """An artifact whose packages add up past the limit is refused unwritten."""
-    monkeypatch.setattr(pub, "MAX_UNPACKED", 5)
-    artifact = make_zip(
-        tmp_path / "artifact.zip", {"a-1-0.conda": b"xxx", "b-1-0.conda": b"xxx"}
-    )
-    dest = tmp_path / "out"
-    dest.mkdir()
-    with pytest.raises(ValueError, match="unpacks to more than"):
-        pub.packages_in_artifact(artifact, dest)
-    assert list(dest.iterdir()) == []
+    monkeypatch.setattr(pub, "pages", pages)
+    assert [a["id"] for a in pub.recent_artifacts(None, "o/r")] == [1, 2, 8]

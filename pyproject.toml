@@ -7,6 +7,7 @@ skip = '.git'
 pythonpath = ["scripts"]
 
 [tool.ruff]
+per-file-target-version = { "scripts/*.py" = "py314" }
 show-fixes = true
 target-version = "py38"
 

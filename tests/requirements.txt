@@ -1,3 +1,5 @@
+conda-package-streaming
 jinja2
 pytest
 pyyaml
+requests
