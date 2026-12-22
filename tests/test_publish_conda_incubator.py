@@ -344,3 +344,57 @@ def test_main_fails_when_an_upload_fails(fake_io):
     """A failed upload makes the run fail."""
     fake_io["upload_ok"] = False
     assert pub.main() == 1
+
+
+def test_main_carries_on_after_a_bad_artifact(fake_io, monkeypatch):
+    """A failing artifact is reported and the repo's next artifact still publishes."""
+    good_download = pub.download
+
+    def flaky_download(url, token, dest):
+        """Fail for the first artifact only."""
+        if url.endswith("/1"):
+            raise OSError("410 Gone")
+        good_download(url, token, dest)
+
+    monkeypatch.setattr(pub, "download", flaky_download)
+    monkeypatch.setattr(pub, "get_run", lambda full_name, run_id, token: run())
+    assert pub.main() == 1
+    assert fake_io["uploads"] == [("conda-auth-0.3.0-py_0.conda", "dev")]
+    summary = fake_io["summary"].read_text()
+    assert "artifact 1" in summary
+    assert "410 Gone" in summary
+
+
+@pytest.mark.parametrize("filename", [f"{STEM}.conda", f"{STEM}.tar.bz2"])
+def test_read_index_stops_at_the_size_limit(tmp_path, monkeypatch, filename):
+    """A small package that unpacks past the limit raises ValueError."""
+    monkeypatch.setattr(pub, "MAX_UNPACKED", 100_000)
+    path = tmp_path / filename
+    members = [OWN, ("info/zeros", bytes(1_000_000))]
+    if filename.endswith(".conda"):
+        make_zip(path, {f"info-{STEM}.tar.zst": _tar(members, "w:zst")})
+    else:
+        path.write_bytes(_tar(members, "w:bz2"))
+    assert path.stat().st_size < 10_000
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        pub.read_index(path)
+
+
+def test_read_index_rejects_a_huge_index(tmp_path, monkeypatch):
+    """An oversized index.json is refused before it is parsed."""
+    monkeypatch.setattr(pub, "MAX_INDEX", 10)
+    with pytest.raises(ValueError, match="index.json is larger than"):
+        pub.read_index(make_conda(tmp_path, INDEX))
+
+
+def test_packages_in_artifact_stops_at_the_size_limit(tmp_path, monkeypatch):
+    """An artifact whose packages add up past the limit is refused unwritten."""
+    monkeypatch.setattr(pub, "MAX_UNPACKED", 5)
+    artifact = make_zip(
+        tmp_path / "artifact.zip", {"a-1-0.conda": b"xxx", "b-1-0.conda": b"xxx"}
+    )
+    dest = tmp_path / "out"
+    dest.mkdir()
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        pub.packages_in_artifact(artifact, dest)
+    assert list(dest.iterdir()) == []

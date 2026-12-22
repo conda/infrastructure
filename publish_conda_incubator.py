@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import bz2
 import json
 import os
 import posixpath
@@ -17,8 +18,10 @@ import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 from urllib.parse import quote
+
+from compression import zstd
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -28,6 +31,10 @@ ARTIFACT = "conda-packages"
 # Artifacts older than this are not looked at again.
 WINDOW = timedelta(days=7)
 EXTENSIONS = (".conda", ".tar.bz2")
+# Limits on what one artifact or package may unpack to, so that a
+# decompression bomb can't use up the job's disk, memory or time.
+MAX_UNPACKED = 1024**3
+MAX_INDEX = 1024**2
 GITHUB_API = "https://api.github.com"
 ANACONDA_API = "https://api.anaconda.org"
 GITHUB_HEADERS = {
@@ -71,6 +78,9 @@ def packages_in_artifact(zip_path: Path, dest: Path) -> list[Path]:
     """Copy the package files in an artifact zip into dest, by basename only."""
     paths = []
     with zipfile.ZipFile(zip_path) as zf:
+        # zipfile never reads more of a member than its declared size.
+        if sum(member.file_size for member in zf.infolist()) > MAX_UNPACKED:
+            raise ValueError(f"artifact unpacks to more than {MAX_UNPACKED} bytes")
         for i, member in enumerate(zf.infolist()):
             # The artifact is untrusted: never use its directory parts.
             name = PurePosixPath(member.filename).name
@@ -85,15 +95,34 @@ def packages_in_artifact(zip_path: Path, dest: Path) -> list[Path]:
     return paths
 
 
-def _index_from_tar(tf: tarfile.TarFile) -> dict:
-    """Return the one info/index.json in a tarball opened in stream mode."""
-    # Read every entry: a second index.json, under any spelling of the path,
-    # could be the one anaconda-client publishes from.
-    found = [
-        json.load(tf.extractfile(member))
-        for member in tf
-        if posixpath.normpath(member.name).lstrip("/") == "info/index.json"
-    ]
+class _LimitedReader:
+    """Read a decompressed stream, but no more than MAX_UNPACKED bytes of it."""
+
+    def __init__(self, raw: IO[bytes]) -> None:
+        self.raw = raw
+        self.left = MAX_UNPACKED
+
+    def read(self, size: int) -> bytes:
+        """Return up to size bytes, or raise once the limit is passed."""
+        data = self.raw.read(size)
+        self.left -= len(data)
+        if self.left < 0:
+            raise ValueError(f"unpacks to more than {MAX_UNPACKED} bytes")
+        return data
+
+
+def _index_from_tar(raw: IO[bytes]) -> dict:
+    """Return the one info/index.json in a decompressed tar stream."""
+    found = []
+    with tarfile.open(fileobj=_LimitedReader(raw), mode="r|") as tf:
+        # Read every entry: a second index.json, under any spelling of the
+        # path, could be the one anaconda-client publishes from.
+        for member in tf:
+            if posixpath.normpath(member.name).lstrip("/") != "info/index.json":
+                continue
+            if member.size > MAX_INDEX:
+                raise ValueError(f"index.json is larger than {MAX_INDEX} bytes")
+            found.append(json.load(tf.extractfile(member)))
     if len(found) != 1 or not isinstance(found[0], dict):
         raise ValueError(f"expected one info/index.json, found {len(found)}")
     return found[0]
@@ -112,12 +141,10 @@ def read_index(path: Path) -> dict:
                 info = f"info-{path.name.removesuffix('.conda')}.tar.zst"
                 if [name for name in names if name.startswith("info-")] != [info]:
                     raise ValueError(f"expected exactly one info tarball, {info}")
-                with zf.open(info) as raw, tarfile.open(
-                    fileobj=raw, mode="r|zst"
-                ) as tf:
-                    return _index_from_tar(tf)
-        with tarfile.open(path, mode="r|bz2") as tf:
-            return _index_from_tar(tf)
+                with zf.open(info) as packed, zstd.open(packed) as raw:
+                    return _index_from_tar(raw)
+        with bz2.open(path) as raw:
+            return _index_from_tar(raw)
     except Exception as exc:
         # One bad file must not stop the run; the caller skips it.
         raise ValueError(
@@ -259,26 +286,42 @@ def _publish_file(
     return ok
 
 
+def _publish_artifact(
+    repo: dict, artifact: dict, token: str, tags: dict[str, str], rows: list
+) -> bool:
+    """Publish one artifact if its run qualifies; return False if an upload failed."""
+    run = get_run(repo["full_name"], artifact["workflow_run"]["id"], token)
+    if not qualifies(run, repo["default_branch"], tags):
+        event, branch = run.get("event"), run.get("head_branch")
+        why = f"{event} run on {branch}, {run.get('conclusion')}"
+        rows.append(
+            (repo["name"], f"artifact {artifact['id']}", "-", f"skipped: {why}")
+        )
+        return True
+    ok = True
+    with tempfile.TemporaryDirectory() as tmp:
+        zip_path = Path(tmp, "artifact.zip")
+        download(artifact["archive_download_url"], token, zip_path)
+        dest = Path(tmp, "packages")
+        dest.mkdir()
+        for path in packages_in_artifact(zip_path, dest):
+            ok &= _publish_file(repo, run, path, tags, rows)
+    return ok
+
+
 def _publish_repo(repo: dict, token: str, now: datetime, rows: list) -> bool:
-    """Publish one repo's qualifying artifacts; return False if any upload failed."""
+    """Publish one repo's recent artifacts; return False if anything failed."""
     ok = True
     tags = tag_commits(repo["full_name"], token)
     for artifact in recent_artifacts(repo["full_name"], token, now):
-        run = get_run(repo["full_name"], artifact["workflow_run"]["id"], token)
-        if not qualifies(run, repo["default_branch"], tags):
-            event, branch = run.get("event"), run.get("head_branch")
-            why = f"{event} run on {branch}, {run.get('conclusion')}"
+        try:
+            ok &= _publish_artifact(repo, artifact, token, tags, rows)
+        except Exception as exc:
+            # One bad artifact shouldn't hold up the repo's others.
             rows.append(
-                (repo["name"], f"artifact {artifact['id']}", "-", f"skipped: {why}")
+                (repo["name"], f"artifact {artifact['id']}", "-", f"error: {exc!r}")
             )
-            continue
-        with tempfile.TemporaryDirectory() as tmp:
-            zip_path = Path(tmp, "artifact.zip")
-            download(artifact["archive_download_url"], token, zip_path)
-            dest = Path(tmp, "packages")
-            dest.mkdir()
-            for path in packages_in_artifact(zip_path, dest):
-                ok &= _publish_file(repo, run, path, tags, rows)
+            ok = False
     return ok
 
 
