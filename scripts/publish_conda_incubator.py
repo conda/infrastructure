@@ -105,11 +105,11 @@ def unpack(archive: Path, dest: Path) -> list[Path]:
 
 def read_index(path: Path, repo: str) -> dict:
     """Return a package's index.json, or raise if repo may not publish it."""
-    index, unpacked = None, 0
+    index = None
     # This is the reader anaconda-client uses, and it takes the first index.json.
     for tar, member in stream_conda_info(str(path)):
-        unpacked += member.size
-        if unpacked > MAX_UNPACKED:
+        # The position in the tarball counts the headers too.
+        if member.offset_data + member.size > MAX_UNPACKED:
             raise ValueError(f"unpacks to more than {MAX_UNPACKED} bytes")
         if member.name == "info/index.json" and index is None:
             index = json.loads(tar.extractfile(member).read(1024**2))

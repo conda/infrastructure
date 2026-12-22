@@ -46,4 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_ORG_CONDA_INCUBATOR_TOKEN }}
-        run: python scripts/publish_conda_incubator.py
+        # tarfile reads a member's headers into memory before the script can check
+        # their size, so cap the memory: a crafted package then fails on its own.
+        run: |
+          ulimit -v 4000000
+          python scripts/publish_conda_incubator.py

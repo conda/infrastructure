@@ -160,6 +160,9 @@ def test_size_limits(tmp_path, monkeypatch):
     path.write_bytes(conda(OWN, ("info/zeros", zeros)))
     with pytest.raises(ValueError, match="unpacks to more than"):
         pub.read_index(path, "my-package")
+    path.write_bytes(conda(OWN, *[(f"info/{i}", b"") for i in range(300)]))
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        pub.read_index(path, "my-package")
     path.write_bytes(make_zip(("a-1-0.conda", zeros)))
     with pytest.raises(ValueError, match="unpacks to more than"):
         pub.unpack(path, tmp_path / "out")
