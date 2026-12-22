@@ -3,6 +3,9 @@
 ignore-words-list = "rever,"
 skip = '.git'
 
+[tool.pytest.ini_options]
+pythonpath = ["scripts"]
+
 [tool.ruff]
 show-fixes = true
 target-version = "py38"

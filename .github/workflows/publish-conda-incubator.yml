@@ -46,4 +46,4 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_ORG_CONDA_INCUBATOR_TOKEN }}
-        run: python publish_conda_incubator.py
+        run: python scripts/publish_conda_incubator.py

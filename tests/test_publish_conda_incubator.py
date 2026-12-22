@@ -1,4 +1,4 @@
-"""Tests for publish_conda_incubator.py."""
+"""Tests for scripts/publish_conda_incubator.py."""
 
 from __future__ import annotations
 
@@ -10,9 +10,8 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-import pytest
-
 import publish_conda_incubator as pub
+import pytest
 
 if TYPE_CHECKING:
     from pathlib import Path
