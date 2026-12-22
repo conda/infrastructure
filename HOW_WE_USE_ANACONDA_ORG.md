@@ -10,43 +10,85 @@ token.
 
 ## Publishing
 
-Once a project has [access](#request-access), it builds its packages in a
-workflow that runs on pushes to its default branch and on tag pushes or
-releases, and uploads them as an artifact named `conda-packages`. That workflow
-needs no secrets and no extra permissions. For conda-auth, a `noarch` package
-built with
+Once a project has [access](#request-access), it builds its packages on pushes to
+its default branch and on tag pushes or releases, and uploads them as an artifact
+named `conda-packages`. That workflow needs no secrets and no extra permissions.
+
+This one builds `my-package` for four platforms with
 [`conda/actions/canary-release`](https://github.com/conda/actions/tree/main/canary-release):
 
 ```yaml
-- name: Build canary package
-  uses: conda/actions/canary-release@7f6830b1428a9bd47f0b068892c77eae95207037 # v26.1.0
-  with:
-    package-name: conda-auth
-    subdir: noarch
-    anaconda-org-channel: conda-incubator
-    anaconda-org-label: dev
-    upload: 'false'
+name: Build packages
 
-- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-  with:
-    name: conda-packages
-    path: pkgs/noarch/conda-auth-*
-    retention-days: 7
-    if-no-files-found: error
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - '*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            subdir: linux-64
+          - runner: macos-15-intel
+            subdir: osx-64
+          - runner: macos-latest
+            subdir: osx-arm64
+          - runner: windows-2022
+            subdir: win-64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the package version comes from git tags
+          persist-credentials: false
+
+      - uses: conda/actions/canary-release@a1d166f400edfdab4760d354644be1d36bf74f43 # v26.12.2
+        with:
+          package-name: my-package
+          subdir: ${{ matrix.subdir }}
+          upload: 'false' # the publisher uploads it
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: my-package-${{ matrix.subdir }}
+          path: pkgs/${{ matrix.subdir }}/my-package-*
+          retention-days: 1
+          if-no-files-found: error
+
+  collect:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conda-packages
+          pattern: my-package-*
+          separate-directories: true
+          retention-days: 7
 ```
 
-A run can have only one artifact named `conda-packages`. A project that builds
-for several platforms uploads each platform under its own artifact name, then
-combines them with
-[`actions/upload-artifact/merge`](https://github.com/actions/upload-artifact/blob/main/merge/README.md),
-`name: conda-packages` and `separate-directories: true`.
+Artifact names are unique within a run, so each platform uploads its own and
+`collect` combines them into `conda-packages`. `separate-directories` stops
+packages with the same filename from overwriting each other. If one platform
+fails, nothing from that run is published.
+
+A `noarch` package needs only one runner with `subdir: noarch`. It uploads
+straight to `conda-packages` and skips the `collect` job.
 
 The publisher only takes a package when:
 
 - a successful default-branch, tag or release run in the project's own
   repository built it;
-- it is named after the repository (`conda-auth` for
-  `conda-incubator/conda-auth`), and its filename matches its
+- it is named after the repository (`my-package` for
+  `conda-incubator/my-package`), and its filename matches its
   `info/index.json`;
 - it is a `.conda` or `.tar.bz2` file with exactly one set of package
   metadata.
