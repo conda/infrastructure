@@ -11,8 +11,9 @@ token.
 ## Publishing
 
 Once a project has [access](#request-access), it builds its packages on pushes to
-its default branch and on tag pushes or releases, and uploads them as an artifact
-named `conda-packages`. That workflow needs no secrets and no extra permissions.
+its default branch and on tag pushes or releases, and uploads them as artifacts
+named `conda-packages` or `conda-packages-<anything>`. That workflow needs no
+secrets and no extra permissions.
 
 This one builds `my-package` for four platforms with
 [`conda/actions/canary-release`](https://github.com/conda/actions/tree/main/canary-release):
@@ -58,30 +59,16 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: my-package-${{ matrix.subdir }}
+          name: conda-packages-${{ matrix.subdir }}
           path: pkgs/${{ matrix.subdir }}/my-package-*
-          retention-days: 1
-          if-no-files-found: error
-
-  collect:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: conda-packages
-          pattern: my-package-*
-          separate-directories: true
           retention-days: 7
+          if-no-files-found: error
 ```
 
-Artifact names are unique within a run, so each platform uploads its own and
-`collect` combines them into `conda-packages`. `separate-directories` stops
-packages with the same filename from overwriting each other. If one platform
-fails, nothing from that run is published.
+Each platform needs its own artifact name, because names are unique within a
+run. If one platform fails, nothing from that run is published.
 
-A `noarch` package needs only one runner with `subdir: noarch`. It uploads
-straight to `conda-packages` and skips the `collect` job.
+A `noarch` package needs only one runner, with `subdir: noarch`.
 
 The publisher only takes a package when:
 

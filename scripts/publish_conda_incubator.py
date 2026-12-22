@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 CHANNEL = "conda-incubator"
+# The artifact name, optionally followed by "-" and anything else.
 ARTIFACT = "conda-packages"
 # Artifacts older than this are not looked at again.
 WINDOW = timedelta(days=7)
@@ -204,17 +205,26 @@ def tag_commits(full_name: str, token: str) -> dict[str, str]:
 
 
 def recent_artifacts(full_name: str, token: str, now: datetime) -> list[dict]:
-    """Return a repo's unexpired conda-packages artifacts from within WINDOW."""
-    url = (
-        f"{GITHUB_API}/repos/{full_name}/actions/artifacts?name={ARTIFACT}&per_page=100"
-    )
-    return [
-        artifact
-        for page in pages(url, token)
-        for artifact in page["artifacts"]
-        if not artifact["expired"]
-        and now - datetime.fromisoformat(artifact["created_at"]) <= WINDOW
-    ]
+    """Return a repo's unexpired package artifacts from within WINDOW."""
+    # The API can only filter by exact name, so list everything. Pages come
+    # roughly newest first: stop at the first one with nothing recent on it.
+    url = f"{GITHUB_API}/repos/{full_name}/actions/artifacts?per_page=100"
+    found = []
+    for page in pages(url, token):
+        recent = [
+            artifact
+            for artifact in page["artifacts"]
+            if now - datetime.fromisoformat(artifact["created_at"]) <= WINDOW
+        ]
+        if not recent:
+            break
+        found += [
+            artifact
+            for artifact in recent
+            if not artifact["expired"]
+            and f"{artifact['name']}-".startswith(f"{ARTIFACT}-")
+        ]
+    return found
 
 
 def get_run(full_name: str, run_id: int, token: str) -> dict:

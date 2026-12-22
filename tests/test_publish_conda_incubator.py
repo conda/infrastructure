@@ -248,22 +248,40 @@ def test_artifact_request_keeps_token_off_redirects():
     assert "Authorization" not in req.headers
 
 
-def test_recent_artifacts_drops_expired_and_old(monkeypatch):
-    """Expired artifacts and ones older than the window are dropped."""
+def artifact(id, days=1, name="conda-packages", expired=False):
+    """Return an artifact created days before NOW."""
+    created_at = (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"id": id, "name": name, "expired": expired, "created_at": created_at}
 
-    def created(days):
-        """Return a GitHub timestamp days before NOW."""
-        return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+def test_recent_artifacts_filters(monkeypatch):
+    """Only unexpired, recent artifacts with the right name are returned."""
     artifacts = [
-        {"id": 1, "expired": False, "created_at": created(1)},
-        {"id": 2, "expired": True, "created_at": created(1)},
-        {"id": 3, "expired": False, "created_at": created(8)},
+        artifact(1),
+        artifact(2, name="conda-packages-linux-64"),
+        artifact(3, name="coverage"),
+        artifact(4, name="conda-packagesx"),
+        artifact(5, expired=True),
+        artifact(6, days=8),
     ]
     monkeypatch.setattr(
         pub, "pages", lambda url, token: iter([{"artifacts": artifacts}])
     )
-    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1]
+    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1, 2]
+
+
+def test_recent_artifacts_stops_at_the_first_old_page(monkeypatch):
+    """A partly old page doesn't end the listing, an entirely old one does."""
+
+    def fake_pages(url, token):
+        """Yield pages, and fail if one past the old page is asked for."""
+        yield {"artifacts": [artifact(1), artifact(2, days=8)]}
+        yield {"artifacts": [artifact(3, days=8, name="x"), artifact(4)]}
+        yield {"artifacts": [artifact(5, days=8), artifact(6, days=9)]}
+        raise AssertionError("asked for a page after an entirely old one")
+
+    monkeypatch.setattr(pub, "pages", fake_pages)
+    assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1, 4]
 
 
 def test_is_published(monkeypatch):
