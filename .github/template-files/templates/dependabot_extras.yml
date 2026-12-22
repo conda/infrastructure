@@ -11,3 +11,13 @@
       exclude:
         - conda/actions
         - conda/actions/*
+  - package-ecosystem: pip
+    directory: /scripts
+    schedule:
+      interval: monthly
+    groups:
+      scripts:
+        patterns:
+          - '*'
+    cooldown:
+      default-days: 7
