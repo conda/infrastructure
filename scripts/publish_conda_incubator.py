@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Upload conda packages built by conda-incubator repos to anaconda.org.
-
-Everything imported here comes with anaconda-client.
-"""
+"""Upload conda packages built by conda-incubator repos to anaconda.org."""
 
 import json
 import os
@@ -16,11 +13,10 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from urllib.parse import quote
 
-import requests
+import httpx2
 from conda_package_streaming.package_streaming import stream_conda_info
 
 CHANNEL = "conda-incubator"
-GITHUB = "https://api.github.com"
 WINDOW = timedelta(days=7)
 # What one artifact or package may unpack to, against decompression bombs.
 MAX_UNPACKED = 1024**3
@@ -35,21 +31,21 @@ class Row(NamedTuple):
     failed: bool = False
 
 
-def pages(github, path):
+def pages(github: httpx2.Client, path: str):
     """Yield every page of a GitHub API listing."""
-    url = f"{GITHUB}/{path}?per_page=100"
+    url = f"{path}?per_page=100"
     while url:
-        response = github.get(url, timeout=60)
+        response = github.get(url).raise_for_status()
         yield response.json()
         url = response.links.get("next", {}).get("url")
 
 
-def recent_artifacts(github, repo: str) -> list[dict]:
+def recent_artifacts(github: httpx2.Client, repo: str) -> list[dict]:
     """Return a repo's artifacts named conda-packages or conda-packages-*."""
     found = []
     # The API can't filter by prefix. Pages come roughly newest first, so stop
     # at the first one with nothing recent on it.
-    for page in pages(github, f"repos/{repo}/actions/artifacts"):
+    for page in pages(github, f"/repos/{repo}/actions/artifacts"):
         recent = [
             artifact
             for artifact in page["artifacts"]
@@ -130,9 +126,7 @@ def publish_package(path: Path, repo: str, head_sha: str, tags: dict) -> Row:
     except Exception as exc:
         return Row(repo, path.name, f"skipped: {exc!r}")
     file = quote(f"{repo.lower()}/{index['version']}/{index['subdir']}/{path.name}")
-    response = requests.get(
-        f"https://api.anaconda.org/dist/{CHANNEL}/{file}", timeout=60
-    )
+    response = httpx2.get(f"https://api.anaconda.org/dist/{CHANNEL}/{file}", timeout=60)
     if response.status_code != 404:
         response.raise_for_status()
         return Row(repo, path.name, "already present")
@@ -144,21 +138,20 @@ def publish_package(path: Path, repo: str, head_sha: str, tags: dict) -> Row:
     return Row(repo, path.name, f"uploaded to {label}")
 
 
-def publish_repo(github, repo: dict):
+def publish_repo(github: httpx2.Client, repo: dict):
     """Publish a repo's recent artifacts, yielding a row for each result."""
     name, full_name = repo["name"], repo["full_name"]
     tags = {
         tag["name"]: tag["commit"]["sha"]
-        for page in pages(github, f"repos/{full_name}/tags")
+        for page in pages(github, f"/repos/{full_name}/tags")
         for tag in page
     }
     for artifact in recent_artifacts(github, full_name):
         item = f"{artifact['name']} ({artifact['id']})"
         # One bad artifact shouldn't hold up the others.
         try:
-            run_id = artifact["workflow_run"]["id"]
-            url = f"{GITHUB}/repos/{full_name}/actions/runs/{run_id}"
-            run = github.get(url, timeout=60).json()
+            url = f"/repos/{full_name}/actions/runs/{artifact['workflow_run']['id']}"
+            run = github.get(url).raise_for_status().json()
             if not qualifies(run, repo["default_branch"], tags):
                 why = f"{run['event']} on {run['head_branch']}, {run['conclusion']}"
                 yield Row(name, item, f"skipped: {why}")
@@ -167,10 +160,11 @@ def publish_repo(github, repo: dict):
                 archive = Path(tmp, "artifact.zip")
                 url = artifact["archive_download_url"]
                 with (
-                    github.get(url, stream=True, timeout=60) as response,
+                    github.stream("GET", url) as response,
                     archive.open("wb") as file,
                 ):
-                    file.writelines(response.iter_content(1024**2))
+                    response.raise_for_status()
+                    file.writelines(response.iter_bytes())
                 for path in unpack(archive, Path(tmp)):
                     yield publish_package(path, name, run["head_sha"], tags)
         except Exception as exc:
@@ -179,11 +173,15 @@ def publish_repo(github, repo: dict):
 
 def main() -> int:
     """Publish from every repo the app is installed on and write the summary."""
-    github = requests.Session()
-    github.headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
-    github.hooks["response"].append(lambda r, **_: r.raise_for_status())
+    github = httpx2.Client(
+        base_url="https://api.github.com",
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}"},
+        # Artifacts redirect to a storage host, which doesn't get the token.
+        follow_redirects=True,
+        timeout=60,
+    )
     rows = []
-    for page in pages(github, "installation/repositories"):
+    for page in pages(github, "/installation/repositories"):
         for repo in page["repositories"]:
             try:
                 rows += publish_repo(github, repo)

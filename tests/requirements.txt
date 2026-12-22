@@ -1,5 +1,4 @@
-conda-package-streaming
+-r ../scripts/requirements.txt
 jinja2
 pytest
 pyyaml
-requests

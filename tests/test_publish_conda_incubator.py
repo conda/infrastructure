@@ -7,16 +7,18 @@ import json
 import subprocess
 import tarfile
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+import httpx2
 import publish_conda_incubator as pub
 import pytest
-import requests
 
 SHA = "a" * 40
 TAGS = {"0.3.0": SHA, "0.3.0rc1": SHA}
 INDEX = {"name": "my-package", "version": "0.3.0", "build": "0", "subdir": "linux-64"}
 STEM = "my-package-0.3.0-0"
+GITHUB = "https://api.github.com"
 OWN = ("info/index.json", json.dumps(INDEX).encode())
 OTHER = ("info/index.json", json.dumps(INDEX | {"name": "conda"}).encode())
 
@@ -185,57 +187,30 @@ def test_unpack(tmp_path):
     assert all(path.resolve().is_relative_to(dest.resolve()) for path in paths)
 
 
-class Web(requests.adapters.BaseAdapter):
-    """Answers requests from a dict of URL to body, status or redirect target."""
-
-    def __init__(self):
-        """Start with nothing to answer."""
-        super().__init__()
-        self.answers, self.requests = {}, []
-
-    def send(self, request, **kwargs):
-        """Return the answer for a URL, or a 404."""
-        self.requests.append(request)
-        answer = self.answers.get(request.url.partition("?")[0], 404)
-        response = requests.Response()
-        response.request, response.url = request, request.url
-        response.status_code = answer if isinstance(answer, int) else 200
-        response.raw = io.BytesIO()
-        if isinstance(answer, str):
-            response.status_code = 302
-            response.headers["Location"] = answer
-        elif isinstance(answer, bytes):
-            response.raw = io.BytesIO(answer)
-        elif not isinstance(answer, int):
-            response.raw = io.BytesIO(json.dumps(answer).encode())
-        return response
-
-
 def artifact(id, days=1, name="conda-packages", expired=False):
     """Return an artifact of run id, created that many days ago."""
-    created_at = datetime.now(timezone.utc) - timedelta(days=days)
+    created_at = datetime.now(UTC) - timedelta(days=days)
     return {
         "id": id,
         "name": name,
         "expired": expired,
         "created_at": created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "workflow_run": {"id": id},
-        "archive_download_url": f"{pub.GITHUB}/zip/{id}",
+        "archive_download_url": f"{GITHUB}/zip/{id}",
     }
 
 
-REPO = f"{pub.GITHUB}/repos/conda-incubator/my-package"
+REPO = f"{GITHUB}/repos/conda-incubator/my-package"
 DIST = f"https://api.anaconda.org/dist/{pub.CHANNEL}/my-package"
 
 
 @pytest.fixture
 def web(monkeypatch, tmp_path):
     """Fake GitHub, anaconda.org and the upload command for one installed repo."""
-    web = Web()
-    package = (f"{STEM}.conda", conda(OWN))
-    web.uploads, web.upload_status = [], 0
+    web = SimpleNamespace(requests=[], uploads=[], upload_status=0)
+    web.summary = tmp_path / "summary.md"
     web.answers = {
-        f"{pub.GITHUB}/installation/repositories": {
+        f"{GITHUB}/installation/repositories": {
             "repositories": [
                 {
                     "name": "my-package",
@@ -248,21 +223,33 @@ def web(monkeypatch, tmp_path):
         f"{REPO}/actions/artifacts": {"artifacts": [artifact(1)]},
         f"{REPO}/actions/runs/1": run(),
         f"{REPO}/actions/runs/2": run(),
-        f"{pub.GITHUB}/zip/1": "https://blob.example/1",
-        f"{pub.GITHUB}/zip/2": "https://blob.example/1",
-        "https://blob.example/1": make_zip(package),
+        f"{GITHUB}/zip/1": "https://blob.example/1",
+        f"{GITHUB}/zip/2": "https://blob.example/1",
+        "https://blob.example/1": make_zip((f"{STEM}.conda", conda(OWN))),
     }
+
+    def respond(self, request):
+        """Answer a URL with its JSON, bytes, redirect target or status, or a 404."""
+        web.requests.append(request)
+        match web.answers.get(str(request.url).partition("?")[0], 404):
+            case int(status):
+                return httpx2.Response(status)
+            case str(location):
+                return httpx2.Response(302, headers={"Location": location})
+            case bytes(content):
+                return httpx2.Response(200, content=content)
+            case data:
+                return httpx2.Response(200, json=data)
 
     def upload(command, check):
         """Record an upload."""
         web.uploads.append(command)
         return subprocess.CompletedProcess(command, web.upload_status)
 
-    monkeypatch.setattr(requests.Session, "get_adapter", lambda self, url: web)
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", respond)
     monkeypatch.setattr(pub.subprocess, "run", upload)
     monkeypatch.setenv("GH_TOKEN", "secret")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
-    web.summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(web.summary))
     return web
 
 
@@ -282,8 +269,7 @@ def test_main_keeps_the_token_on_github(web):
     """Neither the artifact storage nor anaconda.org gets the GitHub token."""
     pub.main()
     got_token = {
-        request.url.split("/")[2]: "Authorization" in request.headers
-        for request in web.requests
+        request.url.host: "Authorization" in request.headers for request in web.requests
     }
     assert got_token == {
         "api.github.com": True,
@@ -316,11 +302,11 @@ def test_main_skips(web):
 def test_main_reports_failures_and_carries_on(web):
     """A bad artifact or a failed upload fails the run, but the rest still publish."""
     web.answers[f"{REPO}/actions/artifacts"] = {"artifacts": [artifact(1), artifact(2)]}
-    web.answers[f"{pub.GITHUB}/zip/1"] = 410
+    web.answers[f"{GITHUB}/zip/1"] = 410
     assert pub.main() == 1
     assert len(web.uploads) == 1
     assert "410" in web.summary.read_text()
-    web.answers[f"{pub.GITHUB}/zip/1"] = "https://blob.example/1"
+    web.answers[f"{GITHUB}/zip/1"] = "https://blob.example/1"
     web.upload_status = 1
     assert pub.main() == 1
     assert "upload failed" in web.summary.read_text()
@@ -328,11 +314,9 @@ def test_main_reports_failures_and_carries_on(web):
 
 def test_main_carries_on_after_a_bad_repo(web):
     """One repo's API error doesn't stop the next repo."""
-    [good] = web.answers[f"{pub.GITHUB}/installation/repositories"]["repositories"]
+    [good] = web.answers[f"{GITHUB}/installation/repositories"]["repositories"]
     bad = good | {"name": "bad", "full_name": "conda-incubator/bad"}
-    web.answers[f"{pub.GITHUB}/installation/repositories"] = {
-        "repositories": [bad, good]
-    }
+    web.answers[f"{GITHUB}/installation/repositories"] = {"repositories": [bad, good]}
     assert pub.main() == 1
     assert len(web.uploads) == 1
 
