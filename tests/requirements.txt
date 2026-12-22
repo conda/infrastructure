@@ -1,4 +1,4 @@
--r ../scripts/requirements.txt
+-r ../scripts/publish/requirements.txt
 jinja2
 pytest
 pyyaml

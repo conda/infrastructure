@@ -32,7 +32,7 @@ jobs:
           python-version: '3.14'
 
       - name: Install dependencies
-        run: pip install -r scripts/requirements.txt
+        run: pip install -r scripts/publish/requirements.txt
 
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
@@ -50,4 +50,4 @@ jobs:
         # their size, so cap the memory: a crafted package then fails on its own.
         run: |
           ulimit -v 4000000
-          python scripts/publish_conda_incubator.py
+          python scripts/publish/publish.py

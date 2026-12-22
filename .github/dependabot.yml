@@ -39,11 +39,11 @@ updates:
         - conda/actions
         - conda/actions/*
   - package-ecosystem: pip
-    directory: /scripts
+    directory: /scripts/publish
     schedule:
       interval: monthly
     groups:
-      scripts:
+      publish:
         patterns:
           - '*'
     cooldown:

@@ -1,4 +1,4 @@
-"""Tests for scripts/publish_conda_incubator.py."""
+"""Tests for scripts/publish/publish.py."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx2
-import publish_conda_incubator as pub
+import publish as pub
 import pytest
 
 SHA = "a" * 40
