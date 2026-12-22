@@ -4,7 +4,7 @@ The [conda-incubator channel](https://anaconda.org/conda-incubator) on
 anaconda.org holds conda packages built by projects in the
 [conda-incubator organization](https://github.com/conda-incubator). Projects
 build them in GitHub Actions, and the
-[Publish conda-incubator](.github/workflows/publish-conda-incubator.yml)
+[Publish](.github/workflows/publish.yml)
 workflow in this repository uploads them, so no project needs an anaconda.org
 token.
 
