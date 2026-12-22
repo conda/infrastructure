@@ -12,7 +12,7 @@ updates:
   [%- endif -%]
   [%- if gha_spec %]
   - package-ecosystem: github-actions
-    directories: [[ gha_dirs | tojson ]]
+    directories: ['[[ gha_dirs | join("', '") ]]']
     schedule:
       interval: weekly
     groups:
@@ -51,7 +51,7 @@ updates:
   [%- endif -%]
   [%- if docs_eco %]
   - package-ecosystem: [[ docs_eco ]]
-    directories: [[ docs_dirs | tojson ]]
+    directories: ['[[ docs_dirs | join("', '") ]]']
     schedule:
       interval: monthly
     groups:
