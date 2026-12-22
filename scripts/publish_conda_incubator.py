@@ -229,25 +229,16 @@ def download(url: str, token: str, dest: Path) -> None:
         shutil.copyfileobj(resp, out)
 
 
-def dist_labels(index: dict, filename: str) -> list[str] | None:
-    """Return the labels of a file already on the channel, or None if it isn't there."""
-    url = "/".join(
-        (
-            ANACONDA_API,
-            "dist",
-            CHANNEL,
-            quote(str(index.get("name")), safe=""),
-            quote(str(index.get("version")), safe=""),
-            quote(str(index.get("subdir")), safe=""),
-            quote(filename, safe=""),
-        )
-    )
+def is_published(index: dict, filename: str) -> bool:
+    """Whether a file is already on the channel, under any label."""
+    path = f"{index['name']}/{index['version']}/{index.get('subdir')}/{filename}"
+    url = f"{ANACONDA_API}/dist/{CHANNEL}/{quote(path)}"
     try:
-        with urllib.request.urlopen(url, timeout=60) as resp:
-            return json.load(resp).get("labels") or []
+        with urllib.request.urlopen(url, timeout=60):
+            return True
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            return None
+            return False
         raise
 
 
@@ -272,15 +263,11 @@ def _publish_file(
     if reason:
         rows.append((repo["name"], path.name, "-", f"skipped: {reason}"))
         return True
-    label = label_for(run["head_sha"], str(index.get("version")), tags)
-    where = label or "channel root"
-    labels = dist_labels(index, path.name)
-    if labels is not None:
-        present = ", ".join(labels) or "none"
-        rows.append(
-            (repo["name"], path.name, where, f"already present (labels: {present})")
-        )
+    if is_published(index, path.name):
+        rows.append((repo["name"], path.name, "-", "already present"))
         return True
+    label = label_for(run["head_sha"], str(index["version"]), tags)
+    where = label or "channel root"
     ok = upload(path, label)
     rows.append((repo["name"], path.name, where, "uploaded" if ok else "upload failed"))
     return ok

@@ -6,6 +6,7 @@ import io
 import json
 import shutil
 import tarfile
+import urllib.error
 import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -265,11 +266,29 @@ def test_recent_artifacts_drops_expired_and_old(monkeypatch):
     assert [a["id"] for a in pub.recent_artifacts("o/r", "t", NOW)] == [1]
 
 
+def test_is_published(monkeypatch):
+    """The version is quoted, a 404 means no, and other errors are raised."""
+    urls = []
+
+    def fake_urlopen(url, timeout):
+        """Record the URL and fail with the next status."""
+        urls.append(url)
+        raise urllib.error.HTTPError(url, statuses.pop(0), "", None, None)
+
+    statuses = [404, 500]
+    monkeypatch.setattr(pub.urllib.request, "urlopen", fake_urlopen)
+    index = INDEX | {"version": "0.3.0+g1"}
+    assert pub.is_published(index, "f.conda") is False
+    assert urls[0].endswith("/conda-incubator/conda-auth/0.3.0%2Bg1/noarch/f.conda")
+    with pytest.raises(urllib.error.HTTPError):
+        pub.is_published(index, "f.conda")
+
+
 @pytest.fixture
 def fake_io(monkeypatch, tmp_path):
     """Replace network and upload calls with fakes, and return their state."""
     state = {
-        "labels": None,
+        "published": False,
         "upload_ok": True,
         "uploads": [],
         "summary": tmp_path / "summary.md",
@@ -317,7 +336,7 @@ def fake_io(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pub, "download", lambda url, token, dest: shutil.copy(artifact, dest)
     )
-    monkeypatch.setattr(pub, "dist_labels", lambda index, filename: state["labels"])
+    monkeypatch.setattr(pub, "is_published", lambda index, name: state["published"])
     monkeypatch.setattr(pub, "upload", fake_upload)
     return state
 
@@ -333,7 +352,7 @@ def test_main_uploads_qualifying_packages(fake_io):
 
 def test_main_skips_files_already_present(fake_io):
     """Files already on anaconda.org are reported, not uploaded again."""
-    fake_io["labels"] = ["dev"]
+    fake_io["published"] = True
     assert pub.main() == 0
     assert fake_io["uploads"] == []
     assert "already present" in fake_io["summary"].read_text()

@@ -3,15 +3,15 @@
 The [conda-incubator channel](https://anaconda.org/conda-incubator) on
 anaconda.org holds conda packages built by projects in the
 [conda-incubator organization](https://github.com/conda-incubator). Projects
-don't hold an anaconda.org token. The
+build them in GitHub Actions, and the
 [Publish conda-incubator](.github/workflows/publish-conda-incubator.yml)
-workflow in this repository collects the packages projects build in GitHub
-Actions and uploads them.
+workflow in this repository uploads them, so no project needs an anaconda.org
+token.
 
 ## Publishing
 
 Once a project has [access](#request-access), it builds its packages in a
-workflow that runs on pushes to its default branch, on tag pushes or on
+workflow that runs on pushes to its default branch and on tag pushes or
 releases, and uploads them as an artifact named `conda-packages`. That workflow
 needs no secrets and no extra permissions. For conda-auth, a `noarch` package
 built with
@@ -43,8 +43,8 @@ combines them with
 
 The publisher only takes a package when:
 
-- a successful run in the project's own repository built it, not a fork or a
-  pull request;
+- a successful default-branch, tag or release run in the project's own
+  repository built it;
 - it is named after the repository (`conda-auth` for
   `conda-incubator/conda-auth`), and its filename matches its
   `info/index.json`;
@@ -57,17 +57,13 @@ fixed in the recipe, only the first build is ever uploaded.
 
 ## Where builds land
 
-| Build                                                       | Destination                 |
-| ----------------------------------------------------------- | --------------------------- |
-| Untagged commit on the default branch                       | `conda-incubator/label/dev` |
-| Version equal to a tag on its commit (`0.3.0` or `v0.3.0`)  | the channel root            |
-| The same, with a pre-release version (`0.3.0rc1`)           | `conda-incubator/label/dev` |
-| Any other version, even on a tagged commit                  | `conda-incubator/label/dev` |
+A build goes to the channel root when its version is a tag on its commit
+(`0.3.0`, tagged `0.3.0` or `v0.3.0`) and isn't a pre-release. Everything else
+goes to `conda-incubator/label/dev`, including release candidates such as
+`0.3.0rc1`.
 
-The version and the commit decide, not the run: a build whose version is the
-tag goes to the channel root whether the default-branch push, the tag push or
-the release built it. A build made before the tag existed has a dev version and
-stays on `dev`.
+Tagging a commit that was already built doesn't move the old build, so the
+workflow also has to run on tag pushes or releases.
 
 The publisher runs every 15 minutes and looks at artifacts from the last 7 days.
 It never overwrites a file that is already on anaconda.org. Its job summary
