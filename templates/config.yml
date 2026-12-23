@@ -58,6 +58,12 @@ conda/infrastructure:
   #   with:
   #     news_directory: releases/news
 
+  # [optional] prek lint check & autofix
+  # - src: templates/workflows/prek-check.yml
+  #   dst: .github/workflows/prek-check.yml
+  # - src: templates/workflows/prek-autofix.yml
+  #   dst: .github/workflows/prek-autofix.yml
+
   # [optional] aggregate news fragments into CHANGELOG on release branches
   # - src: templates/workflows/prepare-release.yml
   #   dst: .github/workflows/prepare-release.yml
