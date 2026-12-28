@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "conda/infrastructure Template Files Section",
+  "description": "Schema for the `conda/infrastructure` section of the template-files config, associated with the section's YAML document via a modeline.",
+  "type": "object",
+  "required": ["conda/infrastructure"],
+  "additionalProperties": false,
+  "properties": {
+    "conda/infrastructure": {
+      "description": "Files synced from conda/infrastructure.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    }
+  },
+  "$defs": {
+    "file": {
+      "description": "A path to copy, or an entry to template, copy, or remove.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "$ref": "#/$defs/entry"
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "src": {
+          "description": "Path of the source file, relative to conda/infrastructure.",
+          "type": "string",
+          "minLength": 1
+        },
+        "dst": {
+          "description": "Path of the destination file. Defaults to `src`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "remove": {
+          "description": "Delete `dst` instead of syncing it.",
+          "type": "boolean"
+        },
+        "with": {
+          "description": "Template context.",
+          "type": "object"
+        }
+      },
+      "dependentRequired": {
+        "with": ["src"]
+      },
+      "allOf": [
+        {
+          "description": "A destination is required.",
+          "anyOf": [
+            {
+              "required": ["src"]
+            },
+            {
+              "required": ["dst"]
+            }
+          ]
+        },
+        {
+          "description": "Entries that are not removals need a source.",
+          "if": {
+            "not": {
+              "properties": {
+                "remove": {
+                  "const": true
+                }
+              },
+              "required": ["remove"]
+            }
+          },
+          "then": {
+            "required": ["src"]
+          }
+        },
+        {
+          "description": "Strict context for the templates that read it.",
+          "if": {
+            "properties": {
+              "src": {
+                "const": "templates/workflows/build.yml"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "$ref": "#/$defs/buildWith"
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "src": {
+                  "const": "templates/workflows/slow-tests.yml"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "with": {
+                  "$ref": "#/$defs/slowTestsWith"
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "src": {
+                    "const": "templates/workflows/prepare-release.yml"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "with": {
+                    "$ref": "#/$defs/prepareReleaseWith"
+                  }
+                }
+              },
+              "else": {
+                "if": {
+                  "properties": {
+                    "src": {
+                      "const": "templates/dependabot.yml"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "with": {
+                      "$ref": "#/$defs/dependabotWith"
+                    }
+                  }
+                },
+                "else": {
+                  "if": {
+                    "properties": {
+                      "src": {
+                        "const": "templates/releases/RELEASE_ON_DEMAND.md"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "with": {
+                        "$ref": "#/$defs/onDemandReleaseWith"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "buildWith": {
+      "description": "Context for templates/workflows/build.yml.",
+      "type": "object",
+      "properties": {
+        "noarch": {
+          "description": "Build a noarch package instead of one package per platform.",
+          "type": "boolean"
+        },
+        "linux_64": {
+          "description": "Build for linux-64. Defaults to true unless `noarch` is set.",
+          "type": "boolean"
+        },
+        "linux_aarch64": {
+          "description": "Build for linux-aarch64. Defaults to true unless `noarch` is set.",
+          "type": "boolean"
+        },
+        "osx_64": {
+          "description": "Build for osx-64. Defaults to false.",
+          "type": "boolean"
+        },
+        "osx_arm64": {
+          "description": "Build for osx-arm64. Defaults to true unless `noarch` is set.",
+          "type": "boolean"
+        },
+        "win_64": {
+          "description": "Build for win-64. Defaults to true unless `noarch` is set.",
+          "type": "boolean"
+        },
+        "win_arm64": {
+          "description": "Build for win-arm64. Defaults to false.",
+          "type": "boolean"
+        },
+        "conda_build_arguments": {
+          "description": "Extra arguments passed to conda-build.",
+          "type": "string"
+        },
+        "test_after_build": {
+          "description": "Build packages before testing them.",
+          "type": "boolean"
+        },
+        "tests_workflow": {
+          "description": "Name of the test workflow. Defaults to `Tests`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "slowTestsWith": {
+      "description": "Context for templates/workflows/slow-tests.yml.",
+      "type": "object",
+      "properties": {
+        "epic_number": {
+          "description": "Epic issue number that tracks slow test review.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "platforms": {
+          "description": "Platforms to review. Defaults to Linux, macOS, and Windows.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["Linux", "macOS", "Windows"]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["epic_number"],
+      "additionalProperties": false
+    },
+    "prepareReleaseWith": {
+      "description": "Context for templates/workflows/prepare-release.yml.",
+      "type": "object",
+      "properties": {
+        "news_directory": {
+          "description": "Directory holding news fragments. Defaults to `news`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tests_workflow": {
+          "description": "Name of the test workflow. Defaults to `Tests`.",
+          "type": "string"
+        },
+        "on_demand": {
+          "description": "Replace the workflow_run automation with a `workflow_dispatch` trigger carrying a `version` input.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dependabotWith": {
+      "description": "Context for templates/dependabot.yml.",
+      "type": "object",
+      "properties": {
+        "github_actions": {
+          "description": "Sync GitHub Actions dependencies. `true` uses the default directories; a mapping sets them explicitly.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "directories": {
+                  "$ref": "#/$defs/directories"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "pre_commit": {
+          "description": "Sync pre-commit hook dependencies.",
+          "type": "boolean"
+        },
+        "docs": {
+          "description": "Sync documentation dependencies. A string selects the package ecosystem; `true` uses `pip`; a mapping sets the ecosystem and directories.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": ["conda", "pip"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "package-ecosystem": {
+                  "type": "string",
+                  "enum": ["conda", "pip"]
+                },
+                "directories": {
+                  "$ref": "#/$defs/directories"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "onDemandReleaseWith": {
+      "description": "Context for templates/releases/RELEASE_ON_DEMAND.md.",
+      "type": "object",
+      "properties": {
+        "canary_channel": {
+          "description": "Canary channel URL.",
+          "type": "string",
+          "minLength": 1
+        },
+        "placeholder": {
+          "description": "Version placeholder, e.g. `YY.MM.MICRO` or `MAJOR.MINOR.PATCH`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "placeholder_x": {
+          "description": "Release branch placeholder, e.g. `YY.MM.x` or `MAJOR.MINOR.x`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tag_triggered_release": {
+          "description": "Pushing a version tag starts the publishing workflow.",
+          "type": "boolean"
+        },
+        "release_process_path": {
+          "description": "Path of this document, matching `dst`.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "directories": {
+      "description": "Directories to scan.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      ]
+    }
+  }
+}
