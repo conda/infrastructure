@@ -1,3 +1,10 @@
+# Release file bundles are defined under the release choices in features.yml;
+# select one with `- feature: <choice>` (e.g. cadence_release, on_demand_release)
+# and pass any per-repo values under `with:`. Individual files can still be
+# listed directly, as in the examples below.
+# A `- feature:` entry's `src` is relative to features.yml (e.g. releases/...);
+# an individual file entry's `src` is relative to this config's dir (templates/...).
+
 conda/governance:
   # [required] community files
   - CODE_OF_CONDUCT.md
@@ -130,28 +137,16 @@ conda/infrastructure:
   #       package-ecosystem: <conda|pip>
   #       directories: [/docs/]
 
-  # [optional] rever release files
-  # Select one of the following:
-  # conda and conda-build release file or
-  # Cadence release file
-  # - src: templates/releases/RELEASE.md
-  # On demand release file
-  # - src: templates/releases/RELEASE_ON_DEMAND.md
-  #   dst: RELEASE.md
+  # [optional] release files
+  # Select a bundle from templates/features.yml:
+  # - feature: cadence_release
+  # - feature: on_demand_release
+  # Pass per-repo values under `with:`, e.g.:
   #   with:
-  #     canary_channel: https://anaconda.org/conda-canary
-  #     # CalVer placeholders
-  #     placeholder: YY.MM.MICRO
-  #     placeholder_x: YY.MM.x
   #     # SemVer placeholders
   #     placeholder: MAJOR.MINOR.PATCH
   #     placeholder_x: MAJOR.MINOR.x
-  #     # Opt in when pushing a version tag starts the publishing workflow.
-  #     # Provide RELEASE_PUBLISHING.md with repository-specific setup and retry steps.
-  #     tag_triggered_release: true
-  #     # Must match the above `dst` so the doc's self-referential links
-  #     # (and merge-back.yml's PR body link) resolve correctly, e.g.:
-  #     release_process_path: releases/RELEASE.md
+  # Or list individual files instead, e.g.:
   # - src: templates/releases/rever.xsh
   #   dst: rever.xsh
   # - src: templates/releases/TEMPLATE

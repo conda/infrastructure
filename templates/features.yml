@@ -1,0 +1,23 @@
+# choice: list of files synced as a block
+cadence_release:
+  - src: templates/releases/RELEASE.md
+    dst: RELEASE.md
+  - src: templates/workflows/prepare-release.yml
+    dst: .github/workflows/prepare-release.yml
+  - src: templates/workflows/merge-back.yml
+    dst: .github/workflows/merge-back.yml
+    with: { release_process_path: RELEASE.md }
+  - src: templates/releases/rever.xsh
+    dst: rever.xsh
+  - src: templates/releases/TEMPLATE
+    dst: news/TEMPLATE
+on_demand_release:
+  - src: templates/releases/RELEASE_ON_DEMAND.md
+    dst: RELEASE.md
+  - src: templates/workflows/prepare-release.yml
+    dst: .github/workflows/prepare-release.yml
+    with: { on_demand: true }
+  - src: templates/releases/rever.xsh
+    dst: rever.xsh
+  - src: templates/releases/TEMPLATE
+    dst: news/TEMPLATE
