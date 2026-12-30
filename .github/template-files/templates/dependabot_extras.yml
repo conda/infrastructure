@@ -11,3 +11,13 @@
       exclude:
         - conda/actions
         - conda/actions/*
+  - package-ecosystem: pip
+    directory: /scripts/publish
+    schedule:
+      interval: monthly
+    groups:
+      publish:
+        patterns:
+          - '*'
+    cooldown:
+      default-days: 7

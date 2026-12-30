@@ -1,0 +1,3 @@
+anaconda-client==1.15.0
+conda-package-streaming==0.13.0
+httpx2==2.18.1

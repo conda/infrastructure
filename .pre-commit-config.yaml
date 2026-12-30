@@ -22,7 +22,7 @@ repos:
     hooks:
       - id: sort-json
         name: Sort json files alphabetically
-        entry: ./sort_json.py
+        entry: ./scripts/sort_json/sort_json.py
         language: system
         files: ^.clabot$
         require_serial: true

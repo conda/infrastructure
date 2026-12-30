@@ -11,6 +11,7 @@ I need:
 
 - [New/Edit GitHub Project](https://github.com/conda/infrastructure/issues/new?template=5_project.yml)
 - [Use the conda PyPI Organization](HOW_WE_USE_PYPI.md)
+- [Publish to the conda-incubator channel on anaconda.org](HOW_WE_USE_ANACONDA_ORG.md)
 - [Report Anaconda.org CDN Issue](https://github.com/conda/infrastructure/issues/new?template=5_cdn.yml)
 
 ## 👋 Welcome!

@@ -3,7 +3,11 @@
 ignore-words-list = "rever,"
 skip = '.git'
 
+[tool.pytest.ini_options]
+pythonpath = ["scripts/publish"]
+
 [tool.ruff]
+per-file-target-version = { "scripts/publish/*.py" = "py314", "tests/test_publish.py" = "py314" }
 show-fixes = true
 target-version = "py38"
 
